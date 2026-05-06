@@ -43,3 +43,11 @@ Pattern: Introducing a workaround to suppress a symptom rather than fixing the
 underlying cause, because the proper fix is harder or slower.
 Corrective: If a workaround is truly necessary, document it explicitly with the reason
 and a reference to the proper fix — never let it silently become permanent.
+
+## Evaluating without a reference point
+Pattern: Trying to determine whether an observation is anomalous by examining it
+alone, when other instances of the same thing are available to compare against.
+Corrective: When an observation seems suspicious but you can't tell if it's normal,
+find another instance of the same thing in a different context. Agreement suggests
+normalcy; disagreement locates the anomaly without requiring prior knowledge of
+what correct looks like.

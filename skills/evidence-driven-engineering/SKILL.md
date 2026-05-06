@@ -73,6 +73,12 @@ state is X" are not the same thing.
 A passing result on one path says nothing about other paths. State what was tested.
 Don't generalize from a single case.
 
+**Doubt the consistency.**
+When two observations conflict, the contradiction is itself data — it points to a
+gap in your model. Don't resolve it by picking the more convenient reading. Hold
+both, and ask what could make them simultaneously true. The tension is more
+informative than either data point alone.
+
 ---
 
 ## Self-check
