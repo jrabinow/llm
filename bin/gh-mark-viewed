@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""
+gh-mark-viewed - Mark or unmark GitHub PR files as viewed.
+
+Usage:
+  gh-mark-viewed <PR-URL> --paths-file <file> [--unmark] [--dry-run] [--batch-size N]
+
+Session log: ~/.cache/llm/gh-mark-viewed.jsonl
+Log record schema:
+  {
+    "id":         string   -- 6 hex chars
+    "ts":         string   -- ISO-8601 UTC timestamp
+    "op":         "mark" | "unmark"
+    "pr_url":     string   -- full PR URL
+    "pr_node_id": string   -- GraphQL ID
+    "files": {
+      "marked":   [string]  -- paths marked   (mark op)
+      "unmarked": [string]  -- paths unmarked (unmark op)
+    }
+    "reverses":   string?  -- id of the mark record this unmark reverses
+  }
+"""
+
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from urllib.parse import urlparse
+
+
+LOG_PATH = os.path.expanduser("~/.cache/llm/gh-mark-viewed.jsonl")
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def _gh(*args):
+    result = subprocess.run(["gh"] + list(args), capture_output=True, text=True)
+    return result.stdout, result.returncode
+
+
+def _longest_valid_json(text):
+    # gh appends non-JSON error text after valid JSON when the batch limit is hit
+    for end in range(len(text), 0, -1):
+        try:
+            return json.loads(text[:end])
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def parse_pr_url(url):
+    parts = urlparse(url).path.strip("/").split("/")
+    try:
+        pull_idx = parts.index("pull")
+        return parts[pull_idx - 2], parts[pull_idx - 1], int(parts[pull_idx + 1])
+    except (ValueError, IndexError):
+        sys.exit(f"error: cannot parse PR URL: {url}")
+
+
+# ── GitHub API ─────────────────────────────────────────────────────────────────
+
+def fetch_pr_node_id(owner, repo, number):
+    query = f'{{ repository(owner:"{owner}", name:"{repo}") {{ pullRequest(number:{number}) {{ id }} }} }}'
+    stdout, rc = _gh("api", "graphql", "-f", f"query={query}")
+    if rc != 0:
+        sys.exit(f"error: failed to fetch PR node ID\n{stdout}")
+    return json.loads(stdout)["data"]["repository"]["pullRequest"]["id"]
+
+
+# ── Mark / unmark ──────────────────────────────────────────────────────────────
+
+def act_on_files(pr_node_id, paths, unmark=False, batch_size=50, dry_run=False):
+    """Mark or unmark files in batches. Returns (ok_count, fail_count)."""
+    verb = "unmark" if unmark else "mark"
+    mutation = "unmarkFileAsViewed" if unmark else "markFileAsViewed"
+
+    if dry_run:
+        print(f"[dry-run] would {verb} {len(paths)} files")
+        for p in paths:
+            print(f"  {p}")
+        return len(paths), 0
+
+    total_ok = total_fail = 0
+    for batch_start in range(0, len(paths), batch_size):
+        batch = paths[batch_start: batch_start + batch_size]
+        lines = ["mutation {"]
+        for i, path in enumerate(batch):
+            escaped = path.replace('"', '\\"')
+            lines.append(
+                f'  m{i}: {mutation}(input: {{pullRequestId: "{pr_node_id}", path: "{escaped}"}}) '
+                f'{{ pullRequest {{ id }} }}'
+            )
+        lines.append("}")
+
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
+                json.dump({"query": "\n".join(lines)}, tmp)
+                tmp_path = tmp.name
+            stdout, _ = _gh("api", "graphql", "--input", tmp_path)
+        finally:
+            if tmp_path:
+                os.unlink(tmp_path)
+
+        parsed = _longest_valid_json(stdout)
+        if parsed:
+            results = parsed.get("data", {})
+            ok = sum(1 for v in results.values() if v and v.get("pullRequest"))
+            fail = len(batch) - ok
+        else:
+            ok, fail = 0, len(batch)
+
+        total_ok += ok
+        total_fail += fail
+        end_idx = batch_start + len(batch) - 1
+        print(f"  batch {batch_start // batch_size + 1}: {ok}/{len(batch)} {verb}ed "
+              f"(files {batch_start}–{end_idx})")
+
+    return total_ok, total_fail
+
+
+# ── Session log ────────────────────────────────────────────────────────────────
+
+def append_log(record):
+    os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+    with open(LOG_PATH, "a") as f:
+        f.write(json.dumps(record, separators=(",", ":")) + "\n")
+
+
+# ── Main ───────────────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Mark or unmark GitHub PR files as viewed."
+    )
+    parser.add_argument("pr_url", metavar="PR-URL", help="Full GitHub PR URL")
+    parser.add_argument("--paths-file", required=True, metavar="FILE",
+                        help="Newline-delimited paths to mark or unmark")
+    parser.add_argument("--unmark", action="store_true",
+                        help="Unmark files as viewed")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Show what would happen without touching GitHub or the log")
+    parser.add_argument("--batch-size", type=int, default=50, metavar="N")
+    args = parser.parse_args()
+
+    try:
+        with open(args.paths_file) as f:
+            paths = [line.strip() for line in f if line.strip()]
+    except OSError as e:
+        sys.exit(f"error: cannot read paths file: {e}")
+
+    if not paths:
+        print("No paths to act on.")
+        return
+
+    owner, repo, number = parse_pr_url(args.pr_url)
+    print(f"Fetching PR {owner}/{repo}#{number}...")
+    pr_node_id = fetch_pr_node_id(owner, repo, number)
+
+    verb = "Unmarking" if args.unmark else "Marking"
+    print(f"{verb} {len(paths)} files...")
+    ok, fail = act_on_files(pr_node_id, paths, unmark=args.unmark,
+                            batch_size=args.batch_size, dry_run=args.dry_run)
+
+    if not args.dry_run:
+        print(f"Done: {ok} {'un' if args.unmark else ''}marked, {fail} failed")
+        append_log({
+            "id": secrets.token_hex(3),
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "op": "unmark" if args.unmark else "mark",
+            "pr_url": args.pr_url,
+            "pr_node_id": pr_node_id,
+            "files": {"unmarked" if args.unmark else "marked": paths},
+        })
+        if fail:
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
