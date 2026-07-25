@@ -9,6 +9,11 @@ description: >
 
 # Talus Docs Editing
 
+This skill is the *how* — the mechanics of getting a page into the Talus/Jobox wiki (API
+workflow, HTML constraints, page placement, diagram upload). Before worrying about how to
+proceed, capture the **substance and the form** — what to say and how to present it — by
+reading the **`communicating-effectively`** skill.
+
 ## Environment constants
 
 | Parameter | Value |
@@ -190,12 +195,14 @@ above (`data-id` = the `fileId`, `data-collection` = `contentId-<pageId>`). The 
 `<ac:image><ri:attachment ri:filename="diagram.png"/></ac:image>` (filename, no UUID) is only
 available over the v1 REST API (curl or a same-origin browser PUT), not MCP `html`.
 
-**Updating an existing diagram:** re-upload the **same filename** (POST again). Confluence bumps
-the attachment version and the embedded media **auto-updates on the page with no body edit** —
-even though the per-version `fileId` changes, the embed resolves by attachment. So only the
-first embed needs a `fileId`; later refreshes are upload-only (copy the new file into the
-allowed root, re-run steps 2–4). Verify by reloading and checking the rendered `<img>` picked
-up the new dimensions.
+**Updating an existing diagram:** re-upload the **same filename**, but with **`PUT`** to
+`/child/attachment` — a `POST` to an already-existing filename returns **400**; `PUT` matches
+by filename and adds a new version. Confluence bumps the attachment version and the embedded
+media **auto-updates on the page with no body edit** — even though the per-version `fileId`
+changes, the embed resolves by attachment. So only the first embed needs a `fileId`; later
+refreshes are upload-only (copy the new file into the allowed root, re-run the
+inject → click → `file_upload` steps, then `PUT`). Verify by reloading and checking the
+rendered `<img>` picked up the new dimensions.
 
 ### Sequence diagram example (from Redash page)
 The Redash page (`/wiki/spaces/TEAM/pages/1321041927/Redash`) is a reference for
