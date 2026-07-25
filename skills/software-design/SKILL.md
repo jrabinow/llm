@@ -94,6 +94,10 @@ Errors are part of the interface. A component that fails silently or with a cryp
 - Distinguish caller error (bad input) from system error (unexpected failure) — they warrant different messages and, for CLIs, different exit codes
 - Never swallow errors; always surface them with context
 
+**Make invalid state unrepresentable.** The strongest form of error handling is a data model where invalid configurations cannot exist — no runtime check needed because no invalid state is constructable. When that's not achievable, use invariants: explicit assertions on conditions that must always hold, placed as close to the assumption as possible. An invariant that fires is unambiguous — the assumption was wrong, here is exactly where.
+
+**Know your execution context.** Invariants and hard crashes apply where you control the execution environment — a server you can restart in seconds. In a mobile or distributed client, a crash can take days to reach users through a release cycle; defensive recovery may be preferable. Know which context you're in before choosing the strategy.
+
 **Don't program defensively.** Don't add catch-all cases for inputs you haven't designed for. The runtime handles truly unexpected cases. Defensive boilerplate for situations you can't meaningfully handle adds noise, obscures the intentional cases, and makes the reader wonder what the programmer intended — when the answer is: nothing, they just didn't know what to write.
 
 ## Testability

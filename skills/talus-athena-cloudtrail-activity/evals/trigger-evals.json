@@ -1,0 +1,22 @@
+[
+  {"query": "someone deleted a dynamodb table in prod yesterday and nobody's owning up — can you figure out which IAM principal did it and from what IP", "should_trigger": true},
+  {"query": "i need every principal that called GetSecretValue on prod/kili/stripe_private_key in the last 30 days, and whether any of them weren't our app role", "should_trigger": true},
+  {"query": "did anyone sign into the console as root this month? doing our SOC2 evidence collection", "should_trigger": true},
+  {"query": "pull all the API activity from 203.0.113.45 across our accounts last week, i think it's a compromised laptop", "should_trigger": true},
+  {"query": "check whether that leaked access key AKIAxxxx was actually used before we rotated it, and what it touched", "should_trigger": true},
+  {"query": "we had an S3 bucket that might've been public for a few days — was there any anonymous access to it while it was open?", "should_trigger": true},
+  {"query": "who modified the fargate-hayes-prod-task IAM role's inline policies in June?", "should_trigger": true},
+  {"query": "trace everything the contractor sergio did in aws over the last week, all services", "should_trigger": true},
+  {"query": "is there any cross-account access into our account that we don't recognize?", "should_trigger": true},
+  {"query": "for the incident writeup i need a timeline of everything that touched the prod-db security group on the 14th", "should_trigger": true},
+  {"query": "tail the cloudwatch logs for the hayes ecs service and show me the errors from the last hour", "should_trigger": false},
+  {"query": "set up a new cloudtrail trail for our sandbox account with log file validation and an s3 bucket", "should_trigger": false},
+  {"query": "query our honeycomb traces to find the slowest endpoints in aoraki yesterday", "should_trigger": false},
+  {"query": "who currently has permission to read the prod stripe secret? i want to review the IAM policies", "should_trigger": false},
+  {"query": "write an athena query over our CUR billing data to find the most expensive services last month", "should_trigger": false},
+  {"query": "the app keeps getting AccessDenied reading a secret from secrets manager at runtime — help me fix the IAM policy", "should_trigger": false},
+  {"query": "review this terraform PR that creates a bunch of fargate task and execution IAM roles", "should_trigger": false},
+  {"query": "how do I rotate the talus opensearch master password?", "should_trigger": false},
+  {"query": "search confluence for the incident response runbook and summarize the on-call steps", "should_trigger": false},
+  {"query": "grep the s3 server access logs bucket for requests to /receipts/*.pdf yesterday", "should_trigger": false}
+]

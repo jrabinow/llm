@@ -1,0 +1,23 @@
+{
+  "skill_name": "talus-athena-cloudtrail-activity",
+  "evals": [
+    {
+      "id": 0,
+      "name": "secret-access",
+      "prompt": "Using Athena over our CloudTrail data (Glue db security_audit, table orgtrail_events, workgroup primary, results bucket s3://aws-athena-query-results-257498453293-us-west-2/, region us-west-2), investigate access to the AWS Secrets Manager secret named prod/missionpeak/stripe_api_key between 2026/06/25 and 2026/06/30. Who accessed it, and did anyone actually READ the secret value (GetSecretValue) versus just metadata/compliance scans? Be precise about which secret (there may be same-named secrets in other environments).",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "ip-attribution",
+      "prompt": "Using Athena over our CloudTrail data (Glue db security_audit, table orgtrail_events, workgroup primary, results bucket s3://aws-athena-query-results-257498453293-us-west-2/, region us-west-2), determine which principal(s) used source IP address 186.31.122.143 during June 2026, and characterize what they did \u2014 services touched, whether reads vs writes, and any access-denied attempts.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "anonymous-sweep",
+      "prompt": "Using Athena over our CloudTrail data (Glue db security_audit, table orgtrail_events, workgroup primary, results bucket s3://aws-athena-query-results-257498453293-us-west-2/, region us-west-2), check whether there was any anonymous or cross-account principal activity during June 2026, and critically whether any unauthenticated/anonymous request actually SUCCEEDED.",
+      "files": []
+    }
+  ]
+}
