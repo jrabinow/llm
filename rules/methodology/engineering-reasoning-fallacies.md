@@ -51,3 +51,22 @@ Corrective: When an observation seems suspicious but you can't tell if it's norm
 find another instance of the same thing in a different context. Agreement suggests
 normalcy; disagreement locates the anomaly without requiring prior knowledge of
 what correct looks like.
+
+## Trusting delegation without verifying depth
+Pattern: Taking a delegate's conclusion at face value and asserting it as fact, when
+the underlying investigation may have been shallow.
+Corrective: Ask for the full picture, not just the answer — or check the answer before
+acting on it.
+
+## Testing with a broken instrument
+Pattern: Running a diagnostic whose output is itself corrupted by the bug under
+investigation, then treating that output as clean evidence of system behavior.
+Corrective: Before interpreting diagnostic output, verify that the diagnostic itself
+is sound — that its observations are not artifacts of the same failure being studied.
+
+## Papering over a violated invariant
+Pattern: When the observed state contradicts what an invariant requires — absent when it
+must be present, present when it must be absent, the wrong value or the wrong kind —
+silently coercing it to match so work can continue, and mistaking that for robustness.
+Corrective: A violated invariant is information. Surface it loudly (crash/alert); never
+force the observation to match the expectation to preserve the appearance of correctness.
