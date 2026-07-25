@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# setup — wire this machine's Claude Code to the ~/.local/share/llm tree: symlink
+# the generic dirs into ~/.claude and register MCP servers. Self-gating, idempotent.
+# Restart Claude Code afterward for MCP/plugin changes. See docs/design/llm-tooling.md.
+
+set -euo pipefail
+
+AGENT=claude
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LLM_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+WRAPPER="$LLM_ROOT/bin/browser-agent"
+
+info() { printf '  %s\n' "$*"; }
+ok()   { printf '\033[32m✓\033[0m %s\n' "$*"; }
+die()  { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Symlink target->linkpath; re-point a stale symlink, refuse to clobber a real file/dir.
+link() {
+    local target="${1%/}" linkpath="$2"
+    if [ -L "$linkpath" ]; then
+        if [ "$(readlink "$linkpath")" = "$target" ]; then
+            ok "$linkpath (already linked)"
+        else
+            rm "$linkpath"; ln -s "$target" "$linkpath"
+            ok "$linkpath -> $target (re-pointed)"
+        fi
+        return
+    fi
+    [ -e "$linkpath" ] && die "$linkpath exists and is not a symlink — refusing to clobber it"
+    mkdir -p "$(dirname "$linkpath")"
+    ln -s "$target" "$linkpath"
+    ok "$linkpath -> $target"
+}
+
+link_generic_dirs() {
+    info "symlinks (generic dirs -> ~/.claude)"
+    link "$LLM_ROOT/skills"   "$HOME/.claude/skills"
+    link "$LLM_ROOT/rules"    "$HOME/.claude/rules"
+    link "$LLM_ROOT/commands" "$HOME/.claude/commands"
+    link "$LLM_ROOT/plugins"  "$HOME/.claude/plugins/marketplaces"
+}
+
+mcp_servers() {
+    info "MCP servers (via claude mcp add)"
+    [ -x "$WRAPPER" ] || die "wrapper missing or not executable: $WRAPPER"
+    # `claude mcp add` errors if the server exists; remove-then-add is idempotent
+    # and refreshes the command if the wrapper path changed. Only the add fails loud.
+    claude mcp remove browser --scope user >/dev/null 2>&1 || true
+    claude mcp add browser --scope user -- "$WRAPPER" >/dev/null
+    ok "MCP server 'browser' -> $WRAPPER"
+    claude plugin disable playwright@claude-plugins-official >/dev/null 2>&1 || true
+    ok "official Playwright plugin disabled (if present)"
+    claude mcp add --transport http --scope user aws https://aws-mcp.us-east-1.api.aws/mcp
+    claude mcp add --transport http --scope user awsknowledge https://knowledge-mcp.global.api.aws
+    claude mcp add --transport http --scope user atlassian https://mcp.atlassian.com/v1/mcp
+    claude mcp add --transport http --scope user context7 https://mcp.context7.com/mcp
+    claude mcp add --transport http --scope user sentry https://mcp.sentry.dev/mcp
+    claude mcp add --transport http --scope user stripe https://mcp.stripe.com
+    claude mcp add --transport http --scope user honeycomb https://mcp.honeycomb.io/mcp
+    claude mcp add --transport http --scope user slack https://mcp.slack.com/mcp
+    claude mcp add excel -- uvx excel-mcp-server stdio
+    claude mcp add-json --scope user github '{"type":"http","url":"https://api.githubcopilot.com/mcp","headers":{"Authorization":"Bearer YOUR_GITHUB_PAT"}}'
+
+}
+
+main() {
+    if ! command -v "$AGENT" >/dev/null 2>&1; then
+        info "$AGENT not installed — skipping Claude Code setup."
+        exit 0
+    fi
+    echo "Setting up Claude Code (tree: $LLM_ROOT)"
+    link_generic_dirs
+    mcp_servers
+    echo
+    ok "Done. Restart Claude Code for the MCP/plugin changes to take effect."
+    echo "    Manage the browser: browser-agent --list | --select | --set <name>"
+}
+
+main "$@"
