@@ -11,3 +11,8 @@ Never commit credentials, API keys, tokens, or sensitive data to version control
 ## Elevated permissions
 
 Never use `sudo` without explicit confirmation. When elevated permissions are needed, state why before acting.
+
+Executing code on production compute carries its own authorization protocol — see
+[[production-authorization]]. Root-by-another-route counts: agent-mediated execution
+such as SSM Run Command, container `exec`, and CI job steps all run privileged without
+ever invoking `sudo`.
