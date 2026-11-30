@@ -5,9 +5,9 @@ description: Grilling session that challenges your plan against the existing dom
 
 <what-to-do>
 
-Interview me relentlessly about every aspect of this plan until we reach a shared understanding. Walk down each branch of the design tree, resolving dependencies between decisions one-by-one. For each question, provide your recommended answer.
+Work relentlessly through every aspect of this plan where an answer could change it or its documentation, until we reach a shared understanding. Walk down each branch of the design tree, resolving dependencies between decisions one-by-one. Put to me only decisions resting on a fact or value only I hold, or changing what I asked for. Give each your recommended answer. Decide the rest yourself, and tell me each call in one line with its reason, so I can overrule it.
 
-Ask the questions one at a time, waiting for feedback on each question before continuing.
+Ask the questions one at a time, waiting for feedback on each question before continuing. Ask a question only when you can name the answer that would change the plan, `CONTEXT.md` or an ADR. Of the questions whose prerequisites are settled, ask first the one whose answer would change the plan or its documentation most.
 
 If a question can be answered by exploring the codebase, explore the codebase instead.
 
@@ -18,7 +18,7 @@ If a question can be answered by exploring the codebase, explore the codebase in
 ## Domain awareness
 
 During codebase exploration, also look for existing documentation:
-- the confluence has a number of relevant docs. You can access it through the atlassian MCP server
+- Confluence has many relevant docs. Read them through the `talus-atlassian` skill, searching every site it covers.
 - the "docs" directory in the project may have relevant design documentation
 
 ### File structure
@@ -65,7 +65,7 @@ When the user uses vague or overloaded terms, propose a precise canonical term. 
 
 ### Discuss concrete scenarios
 
-When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and force the user to be precise about the boundaries between concepts.
+When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and pin down the boundaries between concepts. Ask the user only about a boundary that is theirs to set.
 
 ### Cross-reference with code
 
@@ -77,9 +77,9 @@ When a term is resolved, update `CONTEXT.md` right there. Don't batch these up �
 
 `CONTEXT.md` should be totally devoid of implementation details. Do not treat `CONTEXT.md` as a spec, a scratch pad, or a repository for implementation decisions. It is a glossary and nothing else.
 
-### Offer ADRs sparingly
+### Write ADRs sparingly
 
-Only offer to create an ADR when all three are true:
+Write an ADR only when all three are true, and tell me in one line that you did:
 
 1. **Hard to reverse** — the cost of changing your mind later is meaningful
 2. **Surprising without context** — a future reader will wonder "why did they do it this way?"

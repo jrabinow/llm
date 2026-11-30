@@ -1,23 +1,13 @@
 # Engineering Reasoning Fallacies
 
-Catalogue of structural reasoning errors observed in engineering work.
-Each entry is a pattern that recurs independently of any specific bug or codebase.
-
-Entries are appended automatically by the evidence-driven-engineering skill when a
-fallacy meets the threshold for saving. Do not add incidental or context-specific
-mistakes here — only reusable patterns.
-
-Install path: `~/.claude/rules/methodology/engineering-reasoning-fallacies.md`
-
-To install: `mkdir -p ~/.claude/rules/methodology && cp engineering-reasoning-fallacies.md ~/.claude/rules/methodology/`
-
----
+Each entry is a reasoning pattern that recurs across bugs and codebases. Add only patterns of
+that kind.
 
 ## Anchoring on first hypothesis
 Pattern: Forming a hypothesis early and interpreting subsequent evidence to fit it
 rather than testing it against alternatives.
-Corrective: State the hypothesis explicitly, then actively look for evidence that
-would falsify it before looking for evidence that confirms it.
+Corrective: State the hypothesis explicitly, then look for evidence that would falsify
+it before looking for evidence that confirms it.
 
 ## Conflating symptom with cause
 Pattern: Treating the outermost observable failure as the thing to fix, without
@@ -49,8 +39,7 @@ Pattern: Trying to determine whether an observation is anomalous by examining it
 alone, when other instances of the same thing are available to compare against.
 Corrective: When an observation seems suspicious but you can't tell if it's normal,
 find another instance of the same thing in a different context. Agreement suggests
-normalcy; disagreement locates the anomaly without requiring prior knowledge of
-what correct looks like.
+normalcy; disagreement locates the anomaly.
 
 ## Trusting delegation without verifying depth
 Pattern: Taking a delegate's conclusion at face value and asserting it as fact, when

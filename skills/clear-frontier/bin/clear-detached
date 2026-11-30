@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Clear the detached worktrees the sweep never removes: those detached before the frontier-detached
+# mark existed (clear-frontier protocol.md, "Worktrees"). For each linked worktree that is detached,
+# carries no frontier-detached mark and is no baseline tree (the sweep removes those), it keeps the
+# tip as refs/archive/wt/<name> (<name> is the worktree's directory name; when that ref already
+# holds another commit, refs/archive/wt/<name>-<short sha>), then removes the worktree with
+# `git worktree remove`. It removes only a tree whose tip holds every file in it, so the archive
+# ref restores all it deletes. It is a one-time step: whoever lands it reads its dry-run list in
+# each repo the hq repo's runs.tsv lists, then runs it there once with --apply.
+#
+# It keeps, and says why:
+#   - a tree with uncommitted changes, untracked files or ignored files (git worktree remove
+#     deletes ignored files, and no ref holds them);
+#   - a locked tree, and one whose directory is gone (git worktree prune clears its record);
+#   - a tree whose HEAD or index changed within --min-age hours, which a run may still be using.
+#
+# clear-detached [--repo PATH] [--min-age HOURS] [--apply]
+#   --repo     any working tree of the repo; default the current directory
+#   --min-age  hours a tree must have gone unchanged; default 24
+#   --apply    archive and remove; without it, only list what it would do
+#
+# Prints one line per tree it clears or keeps, none for a marked or baseline tree:
+# `removed <path>: tip <sha> in <ref>`, `would remove <path>: tip <sha> to <ref>` without --apply,
+# or `kept <path>: <why>`; then a count.
+# Exits 1 when the repo can't be read or a removal failed.
+set -uo pipefail
+
+repo=. min_age=24 apply=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) repo=${2:?--repo needs a path}; shift 2 ;;
+    --min-age) min_age=${2:?--min-age needs hours}; shift 2 ;;
+    --apply) apply=1; shift ;;
+    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "clear-detached: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+case "$min_age" in ''|*[!0-9]*) echo "clear-detached: --min-age takes whole hours" >&2; exit 2 ;; esac
+
+g() { git -C "$repo" "$@"; }
+g rev-parse --git-dir >/dev/null 2>&1 || { echo "clear-detached: $repo is not a git working tree" >&2; exit 1; }
+
+# GNU stat first: its -f reads the file system, so the BSD form would succeed with the wrong answer.
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+now=$(date +%s)
+removed=0 kept=0 failed=0
+
+check() {   # $1 path, $2 head, $3 locked, $4 prunable
+  local wt=$1 head=$2 gd name ref t newest=0 have st out
+  if [ -n "$4" ]; then echo "kept $wt: its directory is gone; git worktree prune clears its record"; kept=$((kept + 1)); return; fi
+  gd=$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null) || { echo "kept $wt: git can't read it"; kept=$((kept + 1)); return; }
+  [ -f "$gd/frontier-detached" ] && return   # marked: the sweep's
+  case "$wt" in */.claude/worktrees/baseline-*) return ;; esac   # the sweep's
+  if [ -n "$3" ]; then echo "kept $wt: locked"; kept=$((kept + 1)); return; fi
+  for f in "$gd/HEAD" "$gd/index"; do t=$(mtime "$f") && [ "${t:-0}" -gt "$newest" ] && newest=$t; done
+  if [ $((now - newest)) -lt $((min_age * 3600)) ]; then
+    echo "kept $wt: changed within the last $min_age hours"; kept=$((kept + 1)); return
+  fi
+  # --no-optional-locks: a dry run that refreshed the index would make the tree look recent.
+  if ! st=$(git -C "$wt" --no-optional-locks status --porcelain --untracked-files=all --ignored 2>&1); then
+    echo "kept $wt: git status failed: $st"; kept=$((kept + 1)); return
+  fi
+  if [ -n "$st" ]; then
+    echo "kept $wt: uncommitted changes, untracked files or ignored files"; kept=$((kept + 1)); return
+  fi
+  name=$(basename "$wt"); ref="refs/archive/wt/$name"
+  git check-ref-format "$ref" || ref="refs/archive/wt/detached-${head:0:12}"
+  have=$(g rev-parse -q --verify "$ref^{commit}" 2>/dev/null)
+  [ -z "$have" ] || [ "$have" = "$head" ] || ref="$ref-${head:0:12}"
+  if [ $apply = 0 ]; then echo "would remove $wt: tip $head to $ref"; removed=$((removed + 1)); return; fi
+  have=$(g rev-parse -q --verify "$ref^{commit}" 2>/dev/null)
+  if [ "$have" != "$head" ] && ! g update-ref "$ref" "$head" "" 2>/dev/null; then
+    echo "kept $wt: could not write $ref"; kept=$((kept + 1)); failed=1; return
+  fi
+  if out=$(g worktree remove "$wt" 2>&1); then
+    echo "removed $wt: tip $head in $ref"; removed=$((removed + 1))
+  else
+    echo "kept $wt: git worktree remove failed: $out (its tip stays in $ref)"; kept=$((kept + 1)); failed=1
+  fi
+}
+
+# git worktree list --porcelain: one block per tree, the main working tree first, a blank line after each.
+main_wt= wt= head= detached= locked= prunable=
+flush() {
+  if [ -n "$wt" ] && [ "$wt" != "$main_wt" ] && [ -n "$detached" ]; then check "$wt" "$head" "$locked" "$prunable"; fi
+  wt= head= detached= locked= prunable=
+}
+list=$(g worktree list --porcelain) || { echo "clear-detached: git worktree list failed" >&2; exit 1; }
+while IFS= read -r line; do
+  case "$line" in
+    'worktree '*) flush; wt=${line#worktree }; [ -n "$main_wt" ] || main_wt=$wt ;;
+    'HEAD '*) head=${line#HEAD } ;;
+    detached) detached=1 ;;
+    locked|'locked '*) locked=1 ;;
+    prunable|'prunable '*) prunable=1 ;;
+  esac
+done <<<"$list"
+flush
+
+if [ $apply = 1 ]; then
+  echo "clear-detached: removed $removed, kept $kept"
+else
+  echo "clear-detached: would remove $removed, keeps $kept; run with --apply to remove"
+fi
+exit $failed

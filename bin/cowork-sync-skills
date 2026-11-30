@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# cowork-sync-skills — package $llm/skills as a Cowork plugin, and optionally publish it
+# to a git marketplace repo so Cowork can pull updates.
+#
+# Why a plugin: Cowork does not read ~/.claude/skills. It loads only what is saved to
+# the claude.ai account (uploaded skills or installed plugins), and there's no API for
+# writing to the account. The two routes into the account are:
+#   1. upload a .plugin file   (Customize > Plugins > Add > Upload plugin) — one click per change
+#   2. a git marketplace repo  (Customize > Plugins > Add marketplace, once; then "Update")
+# This script builds the package for (1), and with --repo also does the git half of (2).
+#
+# This is the Cowork adapter for the generic core (docs/design/llm-tooling.md). Skills
+# stay single-sourced in skills/. The plugin is a build artifact under local/, which is
+# machine-local and not synced.
+#
+# Usage:
+#   cowork-sync-skills [options]
+#
+# Options:
+#   -n, --name NAME     plugin name (default: $COWORK_PLUGIN_NAME or llm-skills)
+#   -r, --repo DIR      also sync into a marketplace git checkout at DIR, then commit and push
+#       --no-push       with --repo: commit but don't push
+#   -f, --force         rebuild and bump the version even if no skill changed
+#   -k, --check         validate skills and print what would change; write nothing
+#       --reveal        macOS: reveal the built .plugin in Finder
+#   -h, --help
+#
+# Skipping skills: list one skill directory name per line in skills/.cowork-ignore
+# (# comments ok). A dotfile is inert to the */SKILL.md scan, like skills/.vendored.json.
+#
+# Claude Code side effect: an account plugin also syncs to Claude Code (v2.1.273+) as
+# <name>@synced, which would duplicate the skills already symlinked into ~/.claude/skills.
+# After a build, this script runs `claude plugin disable <name>@synced` when the claude
+# CLI is present, and ignores the failure if the plugin isn't synced yet.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LLM_ROOT="${LLM_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+SRC="$LLM_ROOT/skills"
+OUT_DIR="$LLM_ROOT/local/cowork"
+
+NAME="${COWORK_PLUGIN_NAME:-llm-skills}"
+REPO=""
+PUSH=1
+FORCE=0
+CHECK=0
+REVEAL=0
+
+# Cowork's plugin package limits (claude.com/docs/cowork/guide/plugins).
+MAX_FILES=5000
+MAX_BYTES=$((200 * 1024 * 1024))
+MAX_DESC=1024
+
+info() { printf '  %s\n' "$*"; }
+ok()   { printf '\033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '\033[33m! %s\033[0m\n' "$*" >&2; }
+die()  { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
+
+usage() { sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0"; exit "${1:-0}"; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -n|--name)   NAME="${2:?--name needs a value}"; shift 2 ;;
+        -r|--repo)   REPO="${2:?--repo needs a directory}"; shift 2 ;;
+        --no-push)   PUSH=0; shift ;;
+        -f|--force)  FORCE=1; shift ;;
+        -k|--check)  CHECK=1; shift ;;
+        --reveal)    REVEAL=1; shift ;;
+        -h|--help)   usage 0 ;;
+        *)           warn "unknown option: $1"; usage 1 ;;
+    esac
+done
+
+[[ "$NAME" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "plugin name must be kebab-case: $NAME"
+[ -d "$SRC" ] || die "skills directory not found: $SRC"
+for cmd in rsync zip; do command -v "$cmd" >/dev/null || die "$cmd is required"; done
+
+sha256() {
+    if command -v shasum >/dev/null; then shasum -a 256; else sha256sum; fi | cut -d' ' -f1
+}
+
+# Frontmatter value of KEY from a SKILL.md: the first --- block only, single-line values.
+fm() {
+    awk -v key="$2" '
+        NR==1 && $0!="---" { exit }
+        NR>1  && $0=="---" { exit }
+        NR>1 && index($0, key":")==1 {
+            v=substr($0, length(key)+2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+            if (v ~ /^".*"$/ || v ~ /^'\''.*'\''$/) v=substr(v, 2, length(v)-2)
+            print v; exit
+        }' "$1"
+}
+
+# ---- select and validate skills ---------------------------------------------------
+
+ignored=()
+if [ -f "$SRC/.cowork-ignore" ]; then
+    while IFS= read -r line; do
+        line="${line%%#*}"; line="${line//[[:space:]]/}"
+        [ -n "$line" ] && ignored+=("$line")
+    done < "$SRC/.cowork-ignore"
+fi
+is_ignored() { local i; for i in "${ignored[@]+"${ignored[@]}"}"; do [ "$i" = "$1" ] && return 0; done; return 1; }
+
+skills=()
+errors=0
+for dir in "$SRC"/*/; do
+    [ -d "$dir" ] || continue
+    s="$(basename "$dir")"
+    if is_ignored "$s"; then info "skip $s (.cowork-ignore)"; continue; fi
+    md="$dir/SKILL.md"
+    if [ ! -f "$md" ]; then warn "skip $s: no SKILL.md"; continue; fi
+    name="$(fm "$md" name)"; desc="$(fm "$md" description)"
+    if [ -z "$name" ]; then
+        warn "$s: frontmatter has no name"; errors=$((errors + 1))
+    elif [ "$name" != "$s" ]; then
+        warn "$s: frontmatter name '$name' differs from its directory name"
+    fi
+    if [ -z "$desc" ]; then
+        # A folded/literal block (description: >) leaves the first line empty; that's fine.
+        grep -qE '^description:[[:space:]]*[>|]' "$md" \
+            || { warn "$s: frontmatter has no description"; errors=$((errors + 1)); }
+    elif [ "${#desc}" -gt "$MAX_DESC" ]; then
+        warn "$s: description is ${#desc} chars (limit $MAX_DESC)"; errors=$((errors + 1))
+    fi
+    skills+=("$s")
+done
+
+[ "${#skills[@]}" -gt 0 ] || die "no skills to package in $SRC"
+[ "$errors" -eq 0 ] || die "$errors skill error(s) above; fix them, or list the skills in $SRC/.cowork-ignore"
+ok "${#skills[@]} skills validated"
+
+# ---- stage into a fresh tree --------------------------------------------------------
+
+mkdir -p "$OUT_DIR"
+STAGE="$(mktemp -d "$OUT_DIR/.stage.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$STAGE/skills" "$STAGE/.claude-plugin"
+
+# -L copies what symlinks point at: an uploaded plugin can't follow links into this tree.
+for s in "${skills[@]}"; do
+    rsync -aL \
+        --exclude '.*' --exclude '__pycache__' --exclude '*.pyc' \
+        --exclude 'node_modules' --exclude '.venv' \
+        "$SRC/$s/" "$STAGE/skills/$s/"
+done
+
+nfiles="$(find "$STAGE/skills" -type f | wc -l | tr -d ' ')"
+nbytes="$(find "$STAGE/skills" -type f -exec cat {} + | wc -c | tr -d ' ')"
+[ "$nfiles" -le "$MAX_FILES" ] || die "$nfiles files exceeds Cowork's $MAX_FILES-file limit"
+[ "$nbytes" -le "$MAX_BYTES" ] || die "$nbytes bytes exceeds Cowork's 200 MB limit"
+
+# Content hash over relative paths + file contents, so renames count as changes.
+hash="$(cd "$STAGE" && find skills -type f | LC_ALL=C sort | while IFS= read -r f; do
+            printf '%s\0' "$f"; cat "$f"; done | sha256)"
+
+HASH_FILE="$OUT_DIR/$NAME.sha256"
+BUILD="$OUT_DIR/$NAME"
+PKG="$OUT_DIR/$NAME.plugin"
+prev_hash="$(cat "$HASH_FILE" 2>/dev/null || true)"
+prev_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$BUILD/.claude-plugin/plugin.json" 2>/dev/null | head -1 || true)"
+
+changed=1
+[ "$hash" = "$prev_hash" ] && [ -f "$PKG" ] && [ "$FORCE" -eq 0 ] && changed=0
+
+if [ "$CHECK" -eq 1 ]; then
+    if [ "$changed" -eq 0 ]; then
+        ok "up to date ($NAME ${prev_version:-?})"
+    elif [ -d "$BUILD/skills" ]; then
+        info "changes since last build:"
+        diff -rq "$BUILD/skills" "$STAGE/skills" | sed 's/^/    /' || true
+    else
+        info "no previous build; would create $PKG"
+    fi
+    exit 0
+fi
+
+# ---- version, manifest, package -----------------------------------------------------
+
+if [ "$changed" -eq 1 ]; then
+    # Semver that sorts by build time: 1.YYYYMMDD.HHMMSS (10# strips leading zeros).
+    version="1.$(date +%Y%m%d).$((10#$(date +%H%M%S)))"
+else
+    version="$prev_version"
+fi
+
+cat > "$STAGE/.claude-plugin/plugin.json" <<EOF
+{
+  "name": "$NAME",
+  "version": "$version",
+  "description": "Personal skills synced from ~/.local/share/llm/skills by cowork-sync-skills. Edit the source, not this plugin."
+}
+EOF
+
+if [ "$changed" -eq 1 ]; then
+    rm -rf "$BUILD.old"
+    [ -d "$BUILD" ] && mv "$BUILD" "$BUILD.old"
+    mv "$STAGE" "$BUILD"
+    trap - EXIT
+    rm -rf "$BUILD.old"
+
+    # The zip holds the plugin root's contents, not a wrapping folder.
+    rm -f "$PKG.tmp"
+    (cd "$BUILD" && zip -qrX "$PKG.tmp" . -x '*.DS_Store')
+    mv "$PKG.tmp" "$PKG"
+    printf '%s\n' "$hash" > "$HASH_FILE"
+    ok "built $NAME $version (${#skills[@]} skills, $nfiles files) -> $PKG"
+else
+    ok "skills unchanged; $PKG is current ($version). Use --force to rebuild."
+fi
+
+if command -v claude >/dev/null 2>&1; then
+    claude plugin validate "$BUILD" >/dev/null 2>&1 \
+        && ok "claude plugin validate passed" \
+        || warn "claude plugin validate reported problems: run 'claude plugin validate $BUILD'"
+fi
+
+# ---- optional: marketplace repo ---------------------------------------------------
+
+if [ -n "$REPO" ]; then
+    [ -d "$REPO/.git" ] || die "--repo must be a git checkout: $REPO"
+    command -v python3 >/dev/null || die "python3 is required for --repo (marketplace.json edit)"
+    dest="$REPO/plugins/$NAME"
+    mkdir -p "$dest"
+    rsync -a --delete "$BUILD/" "$dest/"
+
+    python3 - "$REPO/.claude-plugin/marketplace.json" "$NAME" "$version" "$(basename "$REPO")" <<'PY'
+import json, os, sys
+path, name, version, repo_name = sys.argv[1:]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+try:
+    with open(path) as f:
+        m = json.load(f)
+except FileNotFoundError:
+    m = {"name": repo_name, "owner": {"name": os.environ.get("USER", "me")}, "plugins": []}
+entry = {"name": name, "source": f"./plugins/{name}", "version": version,
+         "description": "Personal skills synced from ~/.local/share/llm/skills"}
+plugins = [p for p in m.get("plugins", []) if p.get("name") != name] + [entry]
+m["plugins"] = plugins
+with open(path, "w") as f:
+    json.dump(m, f, indent=2)
+    f.write("\n")
+PY
+
+    git -C "$REPO" add -A ".claude-plugin/marketplace.json" "plugins/$NAME"
+    if git -C "$REPO" diff --cached --quiet; then
+        ok "marketplace repo already at $version"
+    else
+        git -C "$REPO" commit -q -m "$NAME $version"
+        ok "committed $NAME $version in $REPO"
+        if [ "$PUSH" -eq 1 ]; then
+            git -C "$REPO" push -q && ok "pushed"
+        fi
+    fi
+fi
+
+# ---- keep Claude Code from loading the skills twice ----------------------------------
+
+if command -v claude >/dev/null 2>&1; then
+    if claude plugin disable "$NAME@synced" >/dev/null 2>&1; then
+        ok "disabled $NAME@synced in Claude Code (it already has these via ~/.claude/skills)"
+    fi
+fi
+
+[ "$REVEAL" -eq 1 ] && command -v open >/dev/null && open -R "$PKG"
+
+echo
+if [ -n "$REPO" ]; then
+    info "In Cowork: Customize > Plugins > your marketplace > Update."
+    info "(First time: Add marketplace with this repo's GitHub URL, then install $NAME.)"
+else
+    info "In Cowork: Customize > Plugins > Add > Upload plugin, and pick:"
+    info "  $PKG"
+fi

@@ -107,6 +107,8 @@ For skill acquisition, difficulty is the tool. Effortful retrieval is what build
 
 Each of these should be based on a **feedback loop**, where the user receives feedback on their performance. This feedback loop should be as tight as possible, giving feedback immediately - and ideally automatically.
 
+Each quiz includes at least one question that checks understanding. Such a question needs the mechanism to answer, such as a case the lesson never mentioned, why a boundary sits where it does, or what breaks when one part is removed. A question answered by recalling a definition or an analogy is retrieval practice: it builds storage strength, but it doesn't show the user understands.
+
 For quizzes, each answer should be exactly the same number of words (and characters, if possible). Don't give the user any clues about the answer through formatting.
 
 ## Acquiring Wisdom

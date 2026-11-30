@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# setup — install this checkout as ~/.local/share/llm, the path every agent config, rule and hook
+# names, so edits made through that path land in this working tree. Idempotent.
+#
+#   ./setup [--agent-setup]
+#
+#   --agent-setup  also run each agent's self-gating agentsetup/*/setup
+#                  (symlinks into the agent's config, MCP server registration)
+#
+# Most of bin/ comes from agent-framework's ./install (see .gitignore), so setup runs it when
+# that checkout is present. See docs/design/llm-tooling.md.
+
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIVE="${HOME}/.local/share/llm"
+FRAMEWORK="${HOME}/src/playground/agent-framework"
+
+usage() { sed -n '5,9s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+
+# Symlink target->linkpath; re-point a stale symlink, refuse to clobber a real file/dir.
+link() {
+    local target="${1%/}" linkpath="$2"
+    if [ -L "${linkpath}" ]; then
+        [ "$(readlink "${linkpath}")" = "${target}" ] && return 0
+        rm "${linkpath}"
+    elif [ -e "${linkpath}" ]; then
+        printf 'setup: refusing to clobber non-symlink: %s (move it aside, then rerun)\n' \
+            "${linkpath}" >&2
+        return 1
+    fi
+    mkdir -p "$(dirname "${linkpath}")"
+    ln -s "${target}" "${linkpath}"
+    printf '%s -> %s\n' "${linkpath}" "${target}"
+}
+
+main() {
+    local agent_setup=false s
+    case "${1:-}" in
+        '') ;;
+        --agent-setup) agent_setup=true ;;
+        -h | --help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+
+    git -C "${REPO}" submodule update --init --recursive
+    link "${REPO}" "${LIVE}"
+
+    if [ -x "${FRAMEWORK}/install" ]; then
+        "${FRAMEWORK}/install"
+    else
+        printf 'setup: WARNING: %s/install not found; the hooks in ~/.claude/settings.json\n' \
+            "${FRAMEWORK}" >&2
+        printf '       call bin/ scripts it installs. Clone it and rerun setup.\n' >&2
+    fi
+
+    if "${agent_setup}"; then
+        for s in "${REPO}"/agentsetup/*/setup; do
+            [ -x "${s}" ] || continue
+            printf '\n=== agent setup: %s ===\n' "${s#"${REPO}/"}"
+            "${s}"
+        done
+    fi
+}
+
+main "$@"

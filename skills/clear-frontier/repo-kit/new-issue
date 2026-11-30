@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# File a new issue: reserve the next number atomically and write <issues dir>/<id>-SLUG.md
+# (issues.sh's settings). The only way any agent creates an issue; never pick a number by hand.
+#
+#   new-issue SLUG [TITLE] --gate CMD [--blocked-by ID,ID] [--label L]... < BODY
+#
+# Writes the whole issue, its frontmatter and the body read from stdin (which must hold a
+# "## Done when" section), and commits that one file as "File <id>: TITLE" on MAIN_BRANCH, in the
+# worktree that has it checked out, from whichever worktree it is run. Prints the issue's path in
+# that worktree, then its id. When this worktree can't write the main one (an isolated agent's
+# sandbox), it files nothing and says so. TITLE defaults to the slug in words. A refused call
+# changes nothing and frees the number.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(git -C "$here" rev-parse --show-toplevel)"
+. "$here/issues.sh"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: new-issue SLUG [TITLE] --gate CMD [--blocked-by ID,ID] [--label L]... < BODY
+  SLUG is lower-case words joined by -. TITLE and CMD have no newline; CMD has no " or \.
+  A check that needs a quote, a backslash or an apostrophe goes in a committed script CMD runs.
+USAGE
+  exit 2
+}
+refuse() { echo "new-issue: $*" >&2; exit 1; }
+main_tree=$(git worktree list --porcelain |
+  awk -v b="branch refs/heads/$MAIN_BRANCH" '/^worktree / {w = substr($0, 10)} $0 == b {print w; exit}')
+[ -n "$main_tree" ] || refuse "no worktree has $MAIN_BRANCH checked out; issues are committed there"
+cd "$main_tree"
+[ $# -ge 1 ] && [[ $1 =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || usage
+slug=$1; shift
+words=${slug//-/ }
+title=$(printf '%s' "${words:0:1}" | tr a-z A-Z)${words:1}
+if [ $# -ge 1 ] && [[ $1 != --* ]]; then title=$1; shift; fi
+
+gate= blockers= labels=()
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case $1 in
+    --gate) gate=$2 ;;
+    --blocked-by) blockers=$2 ;;
+    --label) labels+=("$2") ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+
+# quote S: S as a YAML double-quoted value, which field() in issues.sh reads back unchanged.
+quote() { local s=${1//\\/\\\\}; printf '"%s"' "${s//\"/\\\"}"; }
+
+# Every check runs before a number is reserved, so a refusal touches nothing.
+[[ $title != *$'\n'* ]] || refuse "the title has a newline"
+[ -n "$gate" ] || refuse "an issue needs --gate CMD"
+[[ $gate != *$'\n'* ]] || refuse "the gate has a newline"
+# A gate with no " or \ is stored as written inside the YAML quotes, so every decoder (field() in
+# issues.sh, merge-lane.sh, frontier-tools) reads it back the same; quote arguments with single quotes.
+[[ $gate != *[\"\\]* ]] ||
+  refuse "the gate has a \" or \\; quote its arguments with single quotes, or run a committed script"
+blocked_list=
+for b in ${blockers//,/ }; do
+  [[ $b =~ $ID_RE ]] || refuse "--blocked-by $b is not an issue id of $ID_WIDTH digits"
+  issue_file "$b" >/dev/null || refuse "--blocked-by $b names no issue"
+  blocked_list+="${blocked_list:+, }\"$b\""
+done
+label_list=
+for l in ${labels[@]+"${labels[@]}"}; do
+  [[ $l =~ ^[A-Za-z0-9:._-]+$ ]] || refuse "the label $(printf %q "$l") is not letters, digits and :._-"
+  label_list+="${label_list:+, }$l"
+done
+[ ! -t 0 ] || refuse "the body is read from stdin"
+body=$(cat)
+[[ $body =~ [^[:space:]] ]] || refuse "the body on stdin is empty"
+grep -q '^## Done when' <<<"$body" || refuse "the body has no \"## Done when\" section"
+# The frontmatter is this script's: a body bringing its own would give the file a second id or state.
+! grep -qE '^(---[[:space:]]*|id:.*)$' <<<"$body" ||
+  refuse "the body has a frontmatter line (--- or id:); pass its fields as flags"
+
+# The blob names the slug, then this call: two filers of one slug write different blobs, so a call
+# can tell its own reservation from theirs.
+blob=$(printf '%s\n%s %s %s\n' "$slug" "$$" "$(date +%s)" "$RANDOM" | git hash-object -w --stdin)
+# A number reserved but never written would be skipped for good: if writing or committing the file
+# fails, or the script is stopped first, remove both. Only a file this call created is removed.
+reserved= made= staged=
+release() {
+  [ -n "$reserved" ] || return 0
+  [ -z "$staged" ] || git rm -q --cached -- "$staged" >/dev/null 2>&1 || :
+  [ -z "$made" ] || rm -f "$made"
+  git update-ref -d "refs/issue-numbers/$reserved" "$blob" 2>/dev/null ||
+    echo "warning: issue number $reserved stays reserved for $slug with no file" >&2
+}
+trap release EXIT
+trap 'exit 1' HUP INT TERM
+
+reserve_issue_numbers
+for _ in $(seq 100); do
+  n=$(( $(highest_issue_number) + 1 ))
+  id=$(printf "%0${ID_WIDTH}d" "$n")
+  [[ $id =~ $ID_RE ]] || refuse "issue number $n has outgrown ID_WIDTH=$ID_WIDTH in issues.sh"
+  # An interrupt while the ref is being created is held until reserved says whether this call got
+  # it, so release frees exactly what was taken.
+  stop=
+  trap 'stop=1' HUP INT TERM
+  # Wait up to 2s for the lock of a filer creating this ref at the same moment, so a lost race
+  # shows as an existing ref, not as a lock that will not clear.
+  if err=$(git -c core.filesRefLockTimeout=2000 update-ref -m "issue number $id for $slug" \
+             "refs/issue-numbers/$id" "$blob" "" 2>&1); then
+    reserved=$id
+  elif [ -n "$stop" ] && [ "$(git rev-parse -q --verify "refs/issue-numbers/$id" || :)" = "$blob" ]; then
+    reserved=$id
+  fi
+  trap 'exit 1' HUP INT TERM
+  [ -z "$stop" ] || exit 1
+  if [ -n "$reserved" ]; then
+    f="$ISSUES_DIR/$id-$slug.md"
+    # A file already there is someone else's: fail rather than overwrite it.
+    [ ! -e "$f" ] || refuse "$PWD/$f already exists"
+    { mkdir -p "$ISSUES_DIR" && (set -o noclobber; : > "$f"); } 2>/dev/null ||
+      refuse "can't write $PWD/$f, so nothing was filed; ask the PM to file it"
+    made=$f
+    printf -- '---\nid: "%s"\ntitle: %s\nlabels: [%s]\nstate: open\nblocked-by: [%s]\ngate: %s\n---\n\n%s\n' \
+      "$id" "$(quote "$title")" "$label_list" "$blocked_list" "$(quote "$gate")" "$body" > "$f"
+    # Naming the path commits this file alone, leaving other staged work staged. The commit signs
+    # as the repository's commit.gpgsign says.
+    # Filers sharing a working tree contend for its index.lock; wait for it rather than fail.
+    staged=$f
+    for try in $(seq 60); do
+      if out=$(git add -- "$f" 2>&1 && git commit -q -m "File $id: $title" -- "$f" 2>&1); then
+        break
+      fi
+      [[ $out == *index.lock* ]] && [ "$try" -lt 60 ] || { echo "$out" >&2; refuse "the commit of $f failed; nothing was filed"; }
+      sleep 0.$((RANDOM % 5 + 1))
+    done
+    reserved=
+    printf '%s\n%s\n' "$PWD/$f" "$id"
+    exit 0
+  fi
+  # Another filer took the number: try the next. Anything else will not clear.
+  git rev-parse -q --verify "refs/issue-numbers/$id" >/dev/null ||
+    { printf 'could not reserve issue number %s:\n%s\n' "$id" "$err" >&2; exit 1; }
+done
+echo "could not reserve an issue number after 100 tries" >&2
+exit 1

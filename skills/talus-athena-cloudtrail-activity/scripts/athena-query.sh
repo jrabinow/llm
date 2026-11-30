@@ -41,6 +41,22 @@ command -v aws >/dev/null || { echo "FATAL: aws CLI not found" >&2; exit 1; }
 
 log() { printf '[athena] %s\n' "$*" >&2; }
 
+# Partition projection only reads accounts listed in the table, so an account that joined the
+# org since the table was last updated is silently missing from every result. Refuse to run.
+if grep -qi 'orgtrail_events' <<<"$SQL"; then
+  LISTED="$(aws glue get-table --region "$REGION" --database-name security_audit --name orgtrail_events \
+            --query 'Table.Parameters."projection.account_id.values"' --output text)" \
+    || { echo "FATAL: could not read the orgtrail_events table definition" >&2; exit 1; }
+  IN_BUCKET="$(aws s3 ls s3://aws-cloudtrail-orgtrail-auditing/AWSLogs/o-myg4gwms6g/ \
+               | awk '{print $2}' | tr -d /)" \
+    || { echo "FATAL: could not list the CloudTrail bucket's accounts" >&2; exit 1; }
+  MISSING="$(comm -13 <(tr ',' '\n' <<<"$LISTED" | sort) <(sort <<<"$IN_BUCKET") | paste -sd, -)"
+  [[ -z "$MISSING" ]] || {
+    echo "FATAL: accounts with CloudTrail logs but absent from orgtrail_events: $MISSING." >&2
+    echo "       Results would omit them. Run $(dirname "$0")/sync-orgtrail-accounts.sh, then retry." >&2
+    exit 1; }
+fi
+
 QID="$(aws athena start-query-execution \
   --region "$REGION" \
   --work-group "$WORKGROUP" \

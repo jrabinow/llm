@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Check that a Markdown file holds what an issue's "Done when" names; used by issue gates.
+#
+#   doc-check FILE ITEM...
+#
+# Each ITEM is one of:
+#   '#Heading'        a heading (any level) whose text is exactly Heading (after the leading #s and
+#                     whitespace, ignoring trailing whitespace), with a section that has at least one
+#                     body line: a non-blank line that is not a heading, before the next heading of
+#                     the same or a higher level (fenced code counts as body).
+#   '#Heading>text'   as above, and the section (subheadings included) contains text.
+#   '|text'           a table row (a line starting with |) contains text.
+# Matching is case-insensitive and literal, and text matches only as whole words: where text
+# begins or ends with a letter, digit or _, the character next to it must not be one, so 'old'
+# does not match 'bold' and 'step-1' does not match 'step-10', while a whole table cell always
+# matches. Exits 0 when every item holds; otherwise names the first that fails and exits 1. Gates
+# use it with single-quoted items, so a gate needs no double quotes or backslashes (new-issue
+# refuses a gate holding either) and decodes the same in close and in merge-lane.sh.
+set -euo pipefail
+
+[ $# -ge 2 ] || { echo "usage: ${0##*/} FILE '#Heading[>text]'|'|text'..." >&2; exit 2; }
+file=$1; shift
+[ -f "$file" ] || { echo "doc-check: no file $file" >&2; exit 1; }
+
+# has(line, t): t (lower case) occurs in line as whole words, per the header.
+AWK_HAS='
+function isw(c) { return c ~ /[a-z0-9_]/ }
+function has(line, t,    l, p, i, n, ok) {
+  l = tolower(line); n = length(t); p = 0
+  while ((i = index(substr(l, p + 1), t)) > 0) {
+    p += i
+    ok = 1
+    if (isw(substr(t, 1, 1)) && p > 1 && isw(substr(l, p - 1, 1))) ok = 0
+    if (isw(substr(t, n, 1)) && isw(substr(l, p + n, 1))) ok = 0
+    if (ok) return 1
+  }
+  return 0
+}'
+
+for item in "$@"; do
+  case $item in
+    '#'*)
+      spec=${item#\#}; heading=${spec%%>*}; text=
+      case $spec in *'>'*) text=${spec#*>} ;; esac
+      awk -v h="$heading" -v t="$text" "$AWK_HAS"'
+        BEGIN { h = tolower(h); t = tolower(t) }
+        /^[ \t]*(```|~~~)/ { fence = !fence; if (insec) { body++; if (t != "" && has($0, t)) hit = 1 }; next }
+        !fence && /^#+[ \t]/ {
+          match($0, /^#+/); lvl = RLENGTH
+          title = $0; sub(/^#+[ \t]+/, "", title); sub(/[ \t]+$/, "", title)
+          if (insec && lvl <= slvl) insec = 0
+          if (!insec && !found && tolower(title) == h) { found = 1; insec = 1; slvl = lvl; next }
+          if (insec && t != "" && has($0, t)) hit = 1
+          next
+        }
+        insec && NF { body++; if (t != "" && has($0, t)) hit = 1 }
+        END { exit !(found && body && (t == "" || hit)) }' "$file" || {
+        if [ -n "$text" ]; then
+          echo "doc-check: $file has no non-empty section headed exactly '$heading' with the word(s) '$text'" >&2
+        else
+          echo "doc-check: $file has no non-empty section headed exactly '$heading'" >&2
+        fi
+        exit 1
+      }
+      ;;
+    '|'*)
+      text=${item#|}
+      awk -v t="$text" "$AWK_HAS"'
+        BEGIN { t = tolower(t) } /^[ \t]*\|/ && has($0, t) { ok = 1 } END { exit !ok }' "$file" ||
+        { echo "doc-check: $file has no table row with the word(s) '$text'" >&2; exit 1; }
+      ;;
+    *) echo "doc-check: bad item '$item': want '#Heading', '#Heading>text' or '|text'" >&2; exit 2 ;;
+  esac
+done

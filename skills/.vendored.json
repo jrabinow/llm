@@ -1,0 +1,18 @@
+{
+  "repo": "github.com/mattpocock/skills",
+  "synced_sha": "84fdeffd12f2ee307994d1eb6feb48173b6e0502",
+  "skills": {
+    "codebase-design": "skills/engineering/codebase-design",
+    "domain-modeling": "skills/engineering/domain-modeling",
+    "grill-with-docs": "skills/engineering/grill-with-docs",
+    "handoff": "skills/productivity/handoff",
+    "prototype": "skills/engineering/prototype",
+    "research": "skills/engineering/research",
+    "tdd": "skills/engineering/tdd",
+    "teach": "skills/productivity/teach",
+    "to-spec": "skills/engineering/to-spec",
+    "to-tickets": "skills/engineering/to-tickets",
+    "wayfinder": "skills/engineering/wayfinder",
+    "writing-for-agents": "skills/productivity/writing-for-agents"
+  }
+}

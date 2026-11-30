@@ -1,0 +1,18 @@
+# Tier 1: single agent
+
+One session works the frontier itself, an issue at a time in dependency order, as implementer, merger and coordinator, plus one reviewer subagent per change, independent of the session that built it. It starts no other subagents. Read [SKILL.md](SKILL.md) first.
+
+[protocol.md](protocol.md) applies with the user in the PM's seat. You decide small things and record them; substantial questions, and everything the danger rule gives the user, you ask the user directly, one at a time, with options, evidence and a recommendation reasoned from the purpose. You hold every role but the PM's, the reviewer's and the issue tab's, so name the role you act in, as "Roles" in protocol.md says. Where the protocol says to message the PM or the coordinator, act on it yourself; where it says to ask the PM, ask the user. You are the single writer of the decisions log, in the format of "Keep one log" in [pm.md](pm.md).
+
+## Steps
+
+1. **Settle the rules.** Register the run: add its line, `<run><TAB><main working tree path>`, to the hq repo's `runs.tsv` with a run name not already there, record `Run name: <run>` in the learnings log, and remove the line when the run is over, so peers reach you at `role:coord.<run>` ("The coordinator seat" in SKILL.md). A run already in `runs.tsv` keeps its line and name across a handoff or a tier switch, so skip this then. Record the project's purpose in the user's words in the decisions log, fill in protocol.md's placeholders for this repo, and write the merge queue's config with `REQUIRE_STRAW=0`: this tier has a reviewer and no straw-man.
+2. **Pick the next issue.** List the frontier and take the first one. For a human-side issue, open a tab as "Human side with herdr" in [tier-3.md](tier-3.md) says, with a brief from [tab.md](tab.md). Without herdr, or for a tab you can't open, grill it in-session as "Roles" in [protocol.md](protocol.md) says. Then take the next one. Answer the tab's `ASK`s by SendMessage, as you settle your own questions. Prepare the issue you take as "Preparing work" in SKILL.md describes, doing each part yourself.
+3. **Build it.** Create its worktree (`git worktree add .claude/worktrees/<id> -b frontier/<id> main`), or continue the existing branch, freeing it first if another worktree holds it, as "Worktrees" under "Shared resources" in protocol.md says. Then follow the implementer's steps in [workflow.js](workflow.js) (`implPrompt`), claiming as `wf-<id>`.
+4. **Have it reviewed.** Start one reviewer with the Agent tool (`subagent_type: "frontier-worker"`, `isolation: "worktree"`) and the reviewer's prompt from workflow.js (`reviewPrompt`), rendered with the same args the workflow would take and a full review each time (`ctx.full` true). It writes the verdict note. Fix what it finds and have a fresh reviewer look again, for at most two fix rounds.
+5. **Run the merge queue** (see "The merge queue" in SKILL.md). If it records an outcome for the issue, continue the branch as its implementer with the outcome as your note, and have it reviewed again from step 4.
+6. **Repeat** from step 2, keeping your learnings log current after each issue.
+
+Done when the frontier is empty or holds only issues waiting on the user. Each tab you opened has also sent `DONE`. When the run ends, remove yourself the worktrees the sweep removes ("Worktrees" in protocol.md), then release the run lock as "The coordinator seat" in SKILL.md says.
+
+A cutoff costs little here: the claim, the branch, its stage ref and the review note are in the repo, and reading them as workflow.js's `prepPrompt` does tells you where an interrupted issue stands.

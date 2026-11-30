@@ -144,7 +144,7 @@ DEs/WMs).
 ## DESIGN COMPLETE — build artifacts
 
 > **Generic structure moved out.** The plugin/marketplace layout, the per-agent `setup`
-> script, skills-by-symlink, settings.json/state handling, and the dotfiles hookup are now
+> script, skills-by-symlink, settings.json/state handling, and how the tree is installed are now
 > documented in `../design/llm-tooling.md` (refined during a later `/grill-with-docs`
 > session). The earlier build plan here named a flat `llm-local/…` tree, a skill bundled
 > *inside* the plugin, and settings.json-driven activation — all superseded. The per-machine

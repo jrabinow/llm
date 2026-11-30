@@ -35,8 +35,13 @@ otherwise waste hours or produce **confidently wrong** answers.
 - **Glue database / table:** `security_audit.orgtrail_events`
 - **Athena workgroup:** `primary`
 - **Query-results bucket:** `s3://aws-athena-query-results-257498453293-us-west-2/`
-- **Source:** org CloudTrail bucket `aws-cloudtrail-orgtrail-auditing`, org `o-myg4gwms6g`,
-  accounts `032910104816, 104172960781, 175653771263, 257498453293`
+- **Source:** org CloudTrail bucket `aws-cloudtrail-orgtrail-auditing`, org `o-myg4gwms6g`.
+  Partition projection enumerates accounts in the table's `projection.account_id.values`, so an
+  account's events are queryable only once it is listed there. Accounts that have left the org stay
+  listed, because their history is still in the bucket. `scripts/athena-query.sh` compares the list
+  with the bucket's account prefixes before each query and refuses to run when one is missing.
+  Then run `scripts/sync-orgtrail-accounts.sh` and retry. It adds the missing accounts to the
+  table and to `references/schema-and-ddl.md`.
 - The trail captures **Management events only** (data events excluded; `kms` and
   `rdsdata` event sources excluded). `GetSecretValue`, IAM changes, console logins,
   etc. are Management events and **are** captured. A successful *anonymous S3 object
@@ -54,11 +59,12 @@ The table is partition-projected on **`account_id`**, **`region`**, and
 **`"timestamp"`** (a string, format `yyyy/MM/dd`). Bound the **date** on every
 query — it is the primary lever on how much S3 Athena scans.
 
-Deliberately **do not** filter `account_id` or `region` by default. Essentially all
-activity in this org lives in a **single account** and in **`us-west-2`**, so scanning
-every account/region is cheap (the others hold little data) *and it surfaces the
-unexpected*: activity appearing in an account or region that normally has none is
-worth seeing, not scoping away. Put `account_id` and `region` in the SELECT / GROUP BY.
+Deliberately **do not** filter `account_id` or `region` by default. A principal, key or
+IP under investigation can act in any account and any region, and activity where it
+normally has none is worth seeing, not scoping away. Put `account_id` and `region` in the
+SELECT / GROUP BY. The open scan costs the data of every account in the date range; the
+script's `scanned … MB` line shows it. When that grows large and the question names one
+account, scope to it.
 
 ```sql
 WHERE "timestamp" BETWEEN '2026/06/01' AND '2026/06/30'   -- date bounds the scan

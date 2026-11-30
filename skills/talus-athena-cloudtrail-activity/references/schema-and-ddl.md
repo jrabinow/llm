@@ -55,7 +55,7 @@ LOCATION 's3://aws-cloudtrail-orgtrail-auditing/AWSLogs/o-myg4gwms6g/'
 TBLPROPERTIES (
   'projection.enabled'='true',
   'projection.account_id.type'='enum',
-  'projection.account_id.values'='032910104816,104172960781,175653771263,257498453293',
+  'projection.account_id.values'='032910104816,104172960781,175653771263,257498453293,430067032494',
   'projection.region.type'='enum',
   'projection.region.values'='ap-northeast-1,ap-northeast-2,ap-northeast-3,ap-south-1,ap-southeast-1,ap-southeast-2,ca-central-1,eu-central-1,eu-north-1,eu-west-1,eu-west-2,eu-west-3,sa-east-1,us-east-1,us-east-2,us-west-1,us-west-2',
   'projection.timestamp.type'='date',

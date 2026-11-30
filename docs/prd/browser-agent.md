@@ -5,7 +5,7 @@
 > the design log (captured during a `/grill-with-docs` session): `../decisions/browser-agent.md`.
 >
 > **Generic mechanics live elsewhere.** The plugin/marketplace, the per-agent `setup` contract,
-> the generic-core/per-agent-adapter split, skills-by-symlink, and the dotfiles hookup are
+> the generic-core/per-agent-adapter split, skills-by-symlink, and how the tree is installed are
 > *system-level* concerns shared by all agents — see `../design/llm-tooling.md`. This doc covers
 > only what is specific to the browser feature (driver stack, browser resolution, flag mapping,
 > profiles, detection). Where the two overlap, `llm-tooling.md` is authoritative for the mechanics.
@@ -167,11 +167,10 @@ tree is `$HOME`-portable with no hardcoded paths. Full mechanics: `../design/llm
 
 **What makes a good test here:** exercise only **external behavior at the CLI boundary** — what
 `browser-agent` prints, what it persists, and the exact command line it *would* launch — never
-internal functions or implementation details. This mirrors the existing `voitta-yolt` plugin
-tests, which drive the public entry point (calling the public API directly, or invoking the script
-as a subprocess and asserting on stdout/JSON) using **stdlib `unittest`**
-(`python3 -m unittest discover -v tests`). That is the prior art to follow, including its directory
-shape (`tests/` with `test_*.py`).
+internal functions or implementation details. Drive the public entry point — call the public API
+directly, or invoke the script as a subprocess and assert on stdout/JSON — using **stdlib
+`unittest`** (`python3 -m unittest discover -v tests`), in a `tests/` directory of `test_*.py`
+files.
 
 **Seams (highest point first):**
 - **S1 — management commands.** Run `--list`, `--set <browser>`, `--select` as a subprocess

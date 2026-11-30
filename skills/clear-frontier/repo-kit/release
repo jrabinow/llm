@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Release a claim, an issue's or a seat's (coord, pm). With WHO, release it only if WHO holds it.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(git -C "$here" rev-parse --show-toplevel)"
+. "$here/issues.sh"
+
+[ $# -ge 1 ] && [ $# -le 2 ] || { echo "usage: ${0##*/} ID|SEAT [WHO]" >&2; exit 2; }
+id=$1
+[[ $id =~ $ID_RE || $id =~ ^[a-z]+$ ]] ||
+  { echo "bad id $id: want an issue id ($ID_WIDTH digits) or a seat name (a-z), e.g. $ID_EXAMPLE, coord" >&2; exit 2; }
+release_claim "$id" ${2+"$2"} || exit 1
+echo "released $id from $released_holder"

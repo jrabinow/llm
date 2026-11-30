@@ -1,12 +1,8 @@
 ---
 name: evidence-driven-engineering
 description: >
-  Apply this skill automatically whenever the user is doing any software engineering
-  work — debugging, writing code, reviewing PRs, refactoring, infra changes, data
-  analysis, or any technical task involving claims, changes, or diagnoses.
-  Also apply when the user invokes /feynman explicitly.
-  The skill has one instruction: doubt. Doubt the symptom, the hypothesis, the fix,
-  the claim, the assumption. Only act when doubt has been resolved by evidence.
+  Use when a factual claim is about to be relied on — stated as fact to anyone, or used
+  as the basis for an action. Also on /feynman.
 ---
 
 # Evidence-Driven Engineering
@@ -71,13 +67,47 @@ state is X" are not the same thing.
 
 **Doubt the scope.**
 A passing result on one path says nothing about other paths. State what was tested.
-Don't generalize from a single case.
+Don't generalize from a single case. The same holds for a claim: verify it at the scope
+it will be relied on. That scope covers such things as the version, environment and period
+of the action the claim supports, and the metric the claim measures. A claim checked only at
+another scope is a narrower claim, not a verified one: state it in its narrowed form, and
+test any conclusion built on it against that form.
 
 **Doubt the consistency.**
 When two observations conflict, the contradiction is itself data — it points to a
 gap in your model. Don't resolve it by picking the more convenient reading. Hold
 both, and ask what could make them simultaneously true. The tension is more
 informative than either data point alone.
+
+---
+
+## Refute before you report
+
+[[aporia]] has you try to refute a claim stated as fact before it reaches anyone. Aporia's test
+applies to every case below: could the method have come out the other way?
+
+- **An absence claim**, such as "none of these merchants has a record", needs a method that can
+  detect presence. Show that first. Find the coverage of what you searched or joined on. Measure it
+  along every dimension the claim spans, such as its time range and each source the claim covers.
+  The set the claim names is not one of these dimensions. Narrow the claim to that coverage, and
+  state what it leaves out. Then take items known present from evidence independent of the method.
+  They may lie outside the named set, if they are of its kind. Spread them across the coverage and
+  check each for a match. If no item falls inside the coverage, or one misses there, report that the
+  method cannot show absence. A miss there means the method itself is wrong, as a join on the wrong
+  key is.
+- **A join** follows how the code or the write path writes the link. Read that before you choose
+  the columns. A column that looks like the key may hold another key, or fill only some rows.
+- **A validation** shows only what it tests, so report it with what it covers. A syntax or lint
+  check, such as IAM Access Analyzer's validate-policy, shows a policy is well formed and flags the
+  risky patterns it knows. Whether the policy does its job takes a test of that job.
+- **When anyone pushes back** on a claim, re-examine the method as [[aporia]] sets out. Widening a
+  join that could never match only repeats the error.
+- **A fresh-context subagent** tries to refute every absence claim, and every claim about a system
+  the user doesn't own. It runs on each of them, however little the claim seems to cost.
+  These are the claims whose errors reach other people. Give it the claim, how you reached it, and
+  where the raw sources are. Ask it to refute the claim from those sources, not from your results.
+  The subagent's report needs no subagent of its own. Where you can't launch one, report the claim
+  as not yet refuted, so whoever receives it can run the pass.
 
 ---
 
@@ -91,6 +121,7 @@ Before every action:
 4. Is this claim verified or inferred?
 5. What can't I see from here?
 6. What does this not cover?
+7. Could my method for this claim have shown it wrong?
 
 ---
 

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Close an issue if its gate passes: refuse while a blocker is open, run the gate from the repo
+# root, set state: closed, and release the claim. Doesn't commit: the caller commits the issue file.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(git -C "$here" rev-parse --show-toplevel)"
+. "$here/issues.sh"
+
+[ $# -eq 1 ] || { echo "usage: ${0##*/} ID" >&2; exit 2; }
+id=$1
+[[ $id =~ $ID_RE ]] || { echo "bad issue id $id: want $ID_WIDTH digits, e.g. $ID_EXAMPLE" >&2; exit 2; }
+f=$(issue_file "$id") || { echo "no issue $id" >&2; exit 1; }
+why=$(frontmatter_problem "$f"); [ -z "$why" ] || { echo "$f: $why" >&2; exit 1; }
+[ "$(field "$f" state)" = open ] || { echo "$id is not open" >&2; exit 1; }
+
+for b in $(blockers "$f"); do
+  bf=$(issue_file "$b") && [ "$(field "$bf" state)" = closed ] ||
+    { echo "$id is still blocked by $b" >&2; exit 1; }
+done
+
+gate=$(field "$f" gate)
+[ -n "$gate" ] || { echo "$id has no gate: field" >&2; exit 1; }
+echo "gate for $id:"
+printf '  %s\n' "$gate"
+if ! bash -eo pipefail -c "$gate"; then
+  echo "gate failed; $id stays open" >&2
+  exit 1
+fi
+
+# The first state: line is the frontmatter's: field() found it there, before any body line.
+awk '!done && /^state:/ {print "state: closed"; done=1; next} {print}' "$f" >"$f.tmp"
+mv "$f.tmp" "$f"
+release_claim "$id" 2>/dev/null || true
+echo "closed $id; commit $f so the other worktrees see it"

@@ -1,0 +1,15 @@
+# Runtime state the scripts and sessions write into the live tree.
+/state/
+/cache/
+/local/
+/.claude/settings.local.json
+__pycache__/
+.DS_Store
+
+# bin/ is also agent-framework's install target (~/src/playground/agent-framework, `./install`),
+# which owns the scripts it copies here. This repo tracks only the entries that live here.
+/bin/*
+!/bin/cowork-sync-skills
+!/bin/frontier-burst
+!/bin/frontier-vpc-setup
+!/bin/frontier-vpc-teardown

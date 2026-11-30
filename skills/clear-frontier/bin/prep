@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Prepare an issue's branch for its next step in the workflow: has the issue landed; how far did an
+# earlier run get (stage ref and review notes); free the branch if another worktree holds it,
+# committing that worktree's unfinished work there and detaching it; claim the issue and its
+# also-close issues for wf-<id>. Decides nothing: the caller acts on the one JSON line it prints last.
+# A linked worktree it detaches gets frontier-detached in its git dir, holding the commit it was left
+# at. The workflow's sweep removes that worktree if it is still clean and at that commit.
+#
+# prep --repo PATH --file FILE --id ID [--main BRANCH] [--issues DIR] [--branch BRANCH]
+#      [--also ID]... [--note] [--claim CMD] [--message MSG]
+#   --repo     absolute path of the main working tree
+#   --file     the issue's file, relative to --issues
+#   --id       the issue's id; the claim holder is wf-<id>
+#   --main     the branch work lands on, default main
+#   --issues   issues directory, relative to the repo, default issues
+#   --branch   the issue's branch, default frontier/<id>
+#   --also     an issue this branch also carries (alsoClose), once per issue; claimed for wf-<id> too
+#   --note     this dispatch carries a note: rebuild from the branch whatever its stage, as --also does
+#   --claim    the repo's claim command, default bin/claim, relative to the repo or absolute
+#   --message  message for the commit of unfinished work, made by the caller to the repo's commit
+#              rules; default "Unfinished work from an interrupted run"
+#
+# Prints one JSON line:
+#   {"ok":true,"landed":true}                        the issue is closed on main
+#   {"ok":true,"landed":false,"stage":S,"head":H,"changedLines":N,"commit":C}
+#       S is none, implemented (built, awaiting review) or reviewed (approved and cleared, ready
+#       for the merge queue). H is the branch's head ("" if it doesn't exist), N the lines it
+#       changes against main, C the commit made of unfinished work ("" if none). The claims are held.
+#   {"ok":false,"reason":"..."}                      a step failed; nothing after it ran
+#       What ran before it stays: a commit of unfinished work, a detached worktree, and the claims
+#       already taken, the issue's own first. Release those claims if the issue is dropped.
+# Exits 0 when ok is true, 1 otherwise.
+
+js() { local s=$1; s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\t'/ }; printf '"%s"' "$s"; }
+die() { printf '{"ok":false,"reason":%s}\n' "$(js "$*")"; exit 1; }
+
+REPO= FILE= ID= MB=main ISS=issues B= NOTE= CLAIM=bin/claim MSG='Unfinished work from an interrupted run'
+ALSO=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --repo|--file|--id|--main|--issues|--branch|--also|--claim|--message)
+      [ $# -ge 2 ] || die "usage: $1 needs a value"
+      case $1 in
+        --repo) REPO=$2 ;; --file) FILE=$2 ;; --id) ID=$2 ;; --main) MB=$2 ;; --issues) ISS=$2 ;;
+        --branch) B=$2 ;; --also) ALSO+=("$2") ;; --claim) CLAIM=$2 ;; --message) MSG=$2 ;;
+      esac
+      shift 2 ;;
+    --note) NOTE=1; shift ;;
+    *) die "usage: unknown argument $1" ;;
+  esac
+done
+[ -n "$REPO" ] && [ -n "$FILE" ] && [ -n "$ID" ] || die "usage: --repo, --file and --id are required"
+B=${B:-frontier/$ID}
+WHO=wf-$ID
+
+cd "$REPO" 2>/dev/null || die "cd $REPO"
+git rev-parse --verify -q "refs/heads/$MB" >/dev/null || die "no branch $MB in $REPO"
+
+landed() { git show "$MB:$1" 2>/dev/null | awk 'NR == 1 && /^---/ {f = 1; next} f && /^---/ {exit} f && /^state:[[:space:]]*closed[[:space:]]*\r?$/ {c = 1} END {exit !c}'; }
+holder() { git worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree / {w = substr($0, 10)} $0 == "branch " b {print w; exit}'; }
+claimant() { git cat-file blob "refs/claims/$1" 2>/dev/null | head -n 1; }
+# Claim $1 for wf-<id>. One already held by wf-<id> is this issue's from an earlier run: keep it.
+# One held by anyone else stops prep, and is left as it is.
+claim() {
+  local h; h=$(claimant "$1")
+  [ "$h" = "$WHO" ] && return 0
+  [ -n "$h" ] && die "issue $1 is claimed by $h"
+  local out; out=$("$CLAIM" "$1" "$WHO" 2>&1) || die "could not claim $1 for $WHO: $out"
+}
+claims() { local a; claim "$ID"; for a in "${ALSO[@]+"${ALSO[@]}"}"; do claim "$a"; done; }
+result() { claims; printf '{"ok":true,"landed":false,"stage":"%s","head":"%s","changedLines":%s,"commit":"%s"}\n' "$stage" "$head" "$lines" "$commit"; exit 0; }
+
+if landed "$ISS/$FILE"; then printf '{"ok":true,"landed":true}\n'; exit 0; fi
+
+stage=none head= lines=0 commit=
+if git rev-parse --verify -q "refs/heads/$B" >/dev/null; then
+  head=$(git rev-parse "refs/heads/$B") || die "git rev-parse $B"
+  lines=$(git diff --shortstat "$MB...$head" | awk '{for (i = 2; i <= NF; i++) if ($i ~ /^(insertion|deletion)/) n += $(i - 1)} END {print n + 0}')
+  if [ "$(git cat-file blob "refs/frontier/stage/$ID" 2>/dev/null | head -n 1)" = "implemented $head" ]; then
+    stage=implemented
+    rv=$(git notes --ref=review show "$head" 2>/dev/null); st=$(git notes --ref=straw show "$head" 2>/dev/null)
+    st=${st%%$'\n'*}
+    # The same checks as merge-lane.sh's approved(): HOLD and DECISION lines bare or as list items,
+    # and a whole-branch "clear <id>" note for this id alone.
+    case "$rv" in "approve $ID:"*) printf '%s\n' "$rv" | grep -qE '^[[:space:]]*([-*][[:space:]]+)?(HOLD|DECISION)\b' ||
+      case "$st" in "clear $ID" | "clear $ID:"* | "clear $ID "*) stage=reviewed ;; esac ;; esac
+  fi
+  # New work (a note or also-close issues) is built on the branch whatever its stage.
+  if [ -n "$NOTE" ] || [ "${#ALSO[@]}" -gt 0 ]; then stage=none; fi
+  # A built branch goes to review or the queue as it stands, so its worktree is left alone.
+  [ "$stage" = none ] || result
+  wt=$(holder "$B")
+  if [ -n "$wt" ]; then
+    paths=()
+    while IFS= read -r -d '' e; do paths+=("${e:3}"); done < <(git -C "$wt" status --porcelain=v1 -z --untracked-files=all --no-renames)
+    if [ "${#paths[@]}" -gt 0 ]; then
+      if [ "$(git -C "$wt" config --bool commit.gpgsign)" = true ]; then
+        "$HOME/.local/share/llm/bin/can-sign" "$wt" >/dev/null 2>&1 || die "commit signing check failed for $wt"
+      fi
+      out=$(git -C "$wt" add -- "${paths[@]}" 2>&1) || die "git add in $wt: $out"
+      out=$(git -C "$wt" commit -q -m "$MSG" 2>&1) || die "git commit in $wt: $out"
+      commit=$(git -C "$wt" rev-parse HEAD)
+    fi
+    out=$(git -C "$wt" switch -q --detach 2>&1) || die "git switch --detach in $wt: $out"
+    # Only a linked worktree's git dir sits in .git/worktrees/; the main working tree is never swept.
+    gd=$(git -C "$wt" rev-parse --absolute-git-dir) || die "git rev-parse --absolute-git-dir in $wt"
+    if [ "$(basename "$(dirname "$gd")")" = worktrees ]; then
+      git -C "$wt" rev-parse HEAD >"$gd/frontier-detached" || die "could not mark $wt for the sweep"
+    fi
+  fi
+fi
+result

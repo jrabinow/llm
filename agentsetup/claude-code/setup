@@ -34,6 +34,7 @@ link() {
 
 link_generic_dirs() {
     info "symlinks (generic dirs -> ~/.claude)"
+    link "$LLM_ROOT/agents"   "$HOME/.claude/agents"
     link "$LLM_ROOT/skills"   "$HOME/.claude/skills"
     link "$LLM_ROOT/rules"    "$HOME/.claude/rules"
     link "$LLM_ROOT/commands" "$HOME/.claude/commands"

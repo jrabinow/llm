@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Claim an open issue for WHO. Fails, naming the holder, if it is already claimed.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(git -C "$here" rev-parse --show-toplevel)"
+. "$here/issues.sh"
+
+[ $# -eq 2 ] && [ -n "$2" ] || { echo "usage: ${0##*/} ID WHO" >&2; exit 2; }
+id=$1 who=$2
+[[ $id =~ $ID_RE ]] || { echo "bad issue id $id: want $ID_WIDTH digits, e.g. $ID_EXAMPLE" >&2; exit 2; }
+f=$(issue_file "$id") || { echo "no issue $id" >&2; exit 1; }
+why=$(frontmatter_problem "$f"); [ -z "$why" ] || { echo "$f: $why" >&2; exit 1; }
+[ "$(field "$f" state)" = open ] || { echo "$id is not open" >&2; exit 1; }
+
+blob=$(printf '%s\n' "$who" | git hash-object -w --stdin)
+if git update-ref -m "claim $id for $who" "refs/claims/$id" "$blob" "" 2>/dev/null; then
+  echo "claimed $id for $who"
+else
+  echo "$id is already claimed by $(claimant "$id" || echo someone)" >&2
+  exit 1
+fi

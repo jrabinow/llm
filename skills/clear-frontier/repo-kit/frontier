@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# List the frontier: open issues nobody holds whose blockers are all closed, from this working
+# tree's issue files. With --all, every open issue, marked ready, held (by its claimant, or by the
+# person its assignee: field names) or waiting (on which blockers). Map issues (label
+# wayfinder:map) are left out. An issue file whose frontmatter can't be read is named on stderr,
+# and the exit status is then 1.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(git -C "$here" rev-parse --show-toplevel)"
+. "$here/issues.sh"
+
+all= bad=
+case ${1:-} in --all) all=1 ;; '') ;; *) echo "usage: ${0##*/} [--all]" >&2; exit 2 ;; esac
+while IFS= read -r f; do
+  if why=$(frontmatter_problem "$f"); [ -n "$why" ]; then echo "$f: $why" >&2; bad=1; continue; fi
+  [ "$(field "$f" state)" = open ] || continue
+  case $(field "$f" labels) in *wayfinder:map*) continue ;; esac
+  id=$(field "$f" id); title=$(field "$f" title)
+  waiting=
+  for b in $(blockers "$f"); do
+    bf=$(issue_file "$b") && [ "$(field "$bf" state)" = closed ] || waiting+="${waiting:+ }$b"
+  done
+  holder=$(claimant "$id") || { holder=$(field "$f" assignee); holder=${holder:+assignee $holder}; }
+  if [ -n "$holder" ]; then
+    [ -z "$all" ] || printf '%s  held by %s  %s\n' "$id" "$holder" "$title"
+  elif [ -n "$waiting" ]; then
+    [ -z "$all" ] || printf '%s  waiting on %s  %s\n' "$id" "$waiting" "$title"
+  else
+    printf '%s  %s%s\n' "$id" "${all:+ready  }" "$title"
+  fi
+done < <(issue_files)
+[ -z "$bad" ]

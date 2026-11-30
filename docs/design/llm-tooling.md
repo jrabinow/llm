@@ -2,7 +2,7 @@
 
 > System design for the `~/.local/share/llm` tree. This is the **generic** layer:
 > directory layout, the generic-core / per-agent-adapter split, the per-agent
-> `setup` contract, and the dotfiles hookup. Feature-specific docs (e.g.
+> `setup` contract, and how the tree is installed. Feature-specific docs (e.g.
 > `../prd/browser-agent.md`, `../decisions/browser-agent.md`) cover only what is
 > unique to that feature and defer the generic mechanics here.
 
@@ -25,7 +25,7 @@ Two layers, and the directory structure makes the boundary explicit:
     truth, editable in place.
   - `skills/`, `commands/`, `rules/` — follow cross-agent standards. They reach each
     agent by **symlink**, never by being copied or bundled into an agent's packaging.
-- **Per-agent adapters** — `agents/<agent>/`, just a **`setup` script**. There are no
+- **Per-agent adapters** — `agentsetup/<agent>/`, just a **`setup` script**. There are no
   per-agent artifacts beyond it: the script wires the generic core into that agent
   using the agent's own commands/config.
 
@@ -60,8 +60,9 @@ to be agent-specific:
 ## Directory layout
 
 ```
-~/.local/share/llm/
-  bin/                          generic executables: browser-agent, gh-*
+~/.local/share/llm/             a symlink to the llm repo's checkout
+  setup                         links the checkout here; --agent-setup runs agentsetup/*/setup
+  bin/                          generic executables, most installed by agent-framework's ./install
   skills/                       generic skills      (symlinked into each agent)
   commands/                     generic commands    (symlinked)
   rules/                        generic rules/memory (symlinked)
@@ -71,7 +72,7 @@ to be agent-specific:
     claude-code/
       setup                     bash installer (self-gating, idempotent)
     opencode/                   (planned) setup that writes opencode.json mcp block
-  local/                        machine-local, NOT synced (per-machine state)
+  local/ state/ cache/          machine-local, gitignored (per-machine and runtime state)
 ```
 
 ## The per-agent `setup` contract
@@ -100,13 +101,14 @@ For each `link_path → target`, exactly four cases:
 | wrong symlink (points away) | re-point it (`rm` + relink) — it's a managed link |
 | **real file/dir in the way**| **fail loudly, never clobber** — stop, report  |
 
-The ~15-line safe helper is **duplicated** in each consumer (dotfiles + each agent
-setup) rather than sourced across repos — duplication is cheaper than coupling
+The ~15-line safe helper is **duplicated** in each consumer (the repo's `setup` + each
+agent setup) rather than sourced across repos — duplication is cheaper than coupling
 the scripts' locations.
 
 ### Example: Claude Code: what its `setup` does
 
-- **Symlinks** (migrated from `dotfiles/setup.sh`; targets are the generic dirs):
+- **Symlinks** (targets are the generic dirs):
+  - `~/.claude/agents` → `agents/`
   - `~/.claude/skills` → `skills/`
   - `~/.claude/rules` → `rules/`
   - `~/.claude/commands` → `commands/`
@@ -118,22 +120,25 @@ the scripts' locations.
 - **Requires a Claude Code restart** afterward (MCP/plugin changes load at startup).
   Skills/commands/rules, being symlinks, take effect immediately — no restart.
 
-## dotfiles hookup
+## Installing the tree
 
-- `dotfiles/setup.sh --agent-setup` **globs** `~/.local/share/llm/agents/*/setup` and
-  invokes each. Glob, not a hardcoded list → drop in `agentsetup/<new>/setup` and it's
-  picked up with zero edits to dotfiles. Each self-gates, so blind invocation is safe.
-- The Claude symlink block is **removed from dotfiles** (now owned by
-  `agentsetup/claude-code/setup`); dotfiles keeps only generic, non-agent symlinks.
-- dotfiles' shared symlink loop is fixed to the safe four-case semantics above.
+- The tree is its own git repo. `./setup` links `~/.local/share/llm` to the checkout, so
+  every edit made through that path (by hand, by an agent, by a tool such as
+  `vendor-skills`) is an edit to the working tree, and `git status` shows it.
+- `./setup` initialises the `plugins/` submodules and runs agent-framework's `./install`,
+  which supplies most of `bin/`. The repo ignores what that install copies in, so
+  agent-framework stays the one source for those scripts.
+- `./setup --agent-setup` **globs** `agentsetup/*/setup` and invokes each. Glob, not a
+  hardcoded list → drop in `agentsetup/<new>/setup` and it's picked up with zero edits.
+  Each self-gates, so blind invocation is safe.
 
 ## State & portability
 
 - `~/.claude/settings.json` and `~/.claude.json` are **machine-local, not
   source-controlled** → absolute paths in them are fine. The **portable mechanism is
   the setup script**, which resolves the tree root from its own location at runtime per
-  machine. The synced artifact is the `~/.local/share/llm` tree.
-- Machine-local, non-synced state lives under `local/`.
+  machine. The synced artifact is this repo, linked into place at `~/.local/share/llm`.
+- Machine-local, non-synced state lives under `local/`, `state/` and `cache/`, all gitignored.
 - Observed Claude Code CLI behaviour the setup script relies on:
   - `claude mcp add <name> --scope user -- <cmd>` writes to `~/.claude.json` (user
     scope, all projects). Re-adding an existing name **errors (exit 1)**, so setup does
@@ -148,4 +153,4 @@ the scripts' locations.
 2. In `setup`: symlink the generic dirs into the agent's config location, and register
    the shared `bin/` wrapper(s) as MCP server(s) via that agent's mechanism (a CLI like
    `claude mcp add`, or a config-file merge like opencode's `opencode.json`).
-3. Nothing else to wire — `dotfiles/setup.sh --agent-setup` discovers it by glob.
+3. Nothing else to wire — `./setup --agent-setup` discovers it by glob.

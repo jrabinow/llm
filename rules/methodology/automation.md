@@ -1,6 +1,6 @@
 # Automation Progression
 
-Before building a new tool, check if one already exists. If it exists but doesn't work, fix it — don't work around it or build a replacement.
+Before building a new tool, check if one already exists.
 
 When a task recurs, escalate its form:
 
@@ -8,9 +8,7 @@ When a task recurs, escalate its form:
 - Done **five times**: broaden it (see below), then give it a clean interface
 - Done **ten times**: add error handling and usage documentation
 
-Treat these as signals, not requirements. If friction is obvious on first encounter and recurrence is predictable, automate immediately. A script earns further investment by proving its worth through use — start scrappy, let recurrence justify the polish.
-
-The goal is to automate yourself out of the equation at every step.
+Treat these as signals, not requirements. If friction is obvious on first encounter and recurrence is predictable, automate immediately. Start scrappy, and let recurrence justify the polish.
 
 ## Broaden before deepening
 
@@ -23,9 +21,9 @@ Signs you should broaden instead of deepen:
 
 The fix: parameterize the variable parts and handle the *class* of problems, not the instance. One configurable tool is cheaper to remember than five narrow ones.
 
-Broadening is not gold-plating. Parameterize the axes that have already varied; leave everything else hardcoded until it varies. The goal is one tool that covers your real cases, not a framework that anticipates hypothetical ones.
+Parameterize the axes that have already varied; leave everything else hardcoded until it varies.
 
-Design the interface before adding parameters. A script with six flags that evolved organically is harder to use than one designed as a general tool from the start. If the interface feels awkward, reconsider the abstraction.
+Design the interface before adding parameters. If the interface feels awkward, reconsider the abstraction.
 
 ## Scripts should be
 
@@ -36,7 +34,7 @@ Design the interface before adding parameters. A script with six flags that evol
 
 ## Fix, don't workaround
 
-If a script fails, fix the script. If it requires manual steps, modify it to eliminate them. Working around a broken tool leaves the problem in place and undermines the entire point of having automated it.
+If an existing tool or script fails, fix it rather than building a replacement. If it requires manual steps, modify it to eliminate them.
 
 ## Interface
 
@@ -44,8 +42,8 @@ Design scripts to behave as you'd naturally invoke them — sensible defaults, p
 
 ## Insight compression
 
-A script that encodes a non-obvious sequence — a tricky incantation, a hard-won workaround, a procedure with silent failure modes — is doing more than saving keystrokes. It's preserving knowledge that would otherwise have to be rediscovered. Log enough at runtime to reconstruct the *why*.
+A script that encodes a non-obvious sequence — a tricky incantation, a hard-won workaround, a procedure with silent failure modes — preserves knowledge that would otherwise have to be rediscovered. Log enough at runtime to reconstruct the *why*.
 
-This compounds in an AI-augmented workflow. Every recurring task that lives in a script is one fewer thing an agent has to reason through from scratch. Deterministic CPU execution is always cheaper than GPU inference. Automation is not just personal productivity — it's AI economics.
+Every recurring task that lives in a script is one fewer thing an agent has to reason through from scratch. Deterministic CPU execution is always cheaper than GPU inference.
 
-Scripts go in `~/.local/share/llm/bin/`
+A script that serves one project goes in that project's repo. One that serves every project goes in `~/.local/share/llm/bin/`.
