@@ -1,0 +1,10 @@
+{
+  "env": { "LLM_SEAT": "productivity-agent" },
+  "permissions": {
+    "allow": [
+      "Bash(~/.local/share/llm/bin/land-change *)",
+      "Bash(/Users/julienrabinow/.local/share/llm/bin/land-change *)"
+    ],
+    "ask": ["Bash(*land-change --oversight*)"]
+  }
+}

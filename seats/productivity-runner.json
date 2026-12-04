@@ -1,0 +1,9 @@
+{
+  "env": { "LLM_SEAT": "productivity-runner" },
+  "permissions": {
+    "allow": [
+      "Bash(~/.local/share/llm/bin/drop-scratch *)",
+      "Bash(/Users/julienrabinow/.local/share/llm/bin/drop-scratch *)"
+    ]
+  }
+}
