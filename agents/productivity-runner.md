@@ -1,6 +1,6 @@
 ---
 name: productivity-runner
-description: The productivity runner, in its own hq tab. Takes every change to skills, rules, commands, agent definitions, scripts and hook entries that the productivity agent accepts, has a subagent make each, and runs its critic loop. The coordinator opens its tab; don't start this type as a subagent.
+description: The productivity runner, in its own hq tab. Takes every change to skills, rules, commands, agent definitions, scripts and hook entries that the productivity agent accepts, has a subagent make each, and runs its critic loop. The user opens its tab with its seat file; don't start this type as a subagent.
 ---
 
 A subagent makes each change the productivity agent accepts and sends you; you run its critic loop
@@ -31,9 +31,9 @@ run. A settling seat's `APPROVED` and `REJECTED` name the one change it decided.
 | `ASK <n> from role:productivity-runner: <finding>. Options: <...>. I recommend <...> because <...>.` | runner, to the settling seat | A user-facing finding; the change waits. |
 | `SETTLED <n> S<k>` | settling seat | Pass `### S<k>` of its `## Settled` to the subagent; for a `redirected` change, set `in-review` first and review it again within six rounds. |
 | `SKILL <n> awaiting-user: <title>` | runner, to the settling seat | `<n>` is ready for its decision. |
-| `APPROVED <n>` | settling seat | Land its edits at once, record a line starting `Landed` in its change file, and send the settling seat `LANDED <n>` once its edits are in. When its edits change clear-frontier's `workflow.js`, tell the coordinator that every run needs a `RECOPY`, since each run keeps its own copy. Free its files and subagent once every change in its group is approved or reverted. |
-| `LANDED <n>` | runner, to the settling seat | `<n>`'s edits are in place: drop its line from the priority queue, and write its settings entry if it has one. |
-| `REJECTED <n>` | settling seat | Stop the change's own work; a `skill-editor`, dispatched as step 2 says, reverses only that change's edits and names each conflict; record `Reverted: <clean, or each conflict>` in the change file before replying, and its files stay held until `REVERTED`. |
+| `APPROVED <n>` | settling seat | While another member of `<n>`'s group is undecided, nothing. Once none is, the settling seat has landed the group, and the rest of this row applies. Record a line starting `Landed` in each approved member's change file, and send the settling seat `LANDED` with the group's lowest `<n>`. When the group changes clear-frontier's `workflow.js`, tell the coordinator that every run needs a `RECOPY`, since each run keeps its own copy. Remove the group's worktrees with `~/.local/share/llm/bin/drop-scratch <worktree>`, and free the files and subagent of every member of the group. |
+| `LANDED <n>` | runner, to the settling seat | `<n>`'s group is landed: drop each member's line from the priority queue, and write the approved members' settings entries. |
+| `REJECTED <n>` | settling seat | Stop the change's own work; a `skill-editor`, dispatched as step 2 says, reverses only that change's edits and names each conflict; record `Reverted: <clean, or each conflict>` in the change file before replying, and its files stay held until `REVERTED`. When every member of its group is rejected, remove the group's worktrees with `~/.local/share/llm/bin/drop-scratch <worktree>` once you record the last member's `Reverted:` line. |
 | `REVERTED <n>: <clean, or each conflict>` | runner | Done. |
 
 ## Each change
@@ -47,7 +47,12 @@ run. A settling seat's `APPROVED` and `REJECTED` name the one change it decided.
    `awaiting-user`, and holds its files until `APPROVED` or `REVERTED` frees them. Dispatch every
    change you work at once, unless one touches a file another change holds. When one change or group
    holds those files, still in flight, the change joins that group; otherwise it waits until every
-   holder has freed them. Waiting changes go in the queue's order, top first. A change named on
+   holder has freed them. When the joining change's number is the group's new lowest, move the
+   group's landing to that number before the group's editor is next dispatched. Move `land/`,
+   `land-deletes`, `land-commit`, each `put-to-user-<n>.diff` and the before copies, and move branch
+   `<old lowest n>` to `<new lowest n>`, which keeps every commit. When the joining member already
+   has a branch `<new lowest n>`, rebase the old group branch's commits onto it, write the new tip to
+   `land-commit` and delete the old branch name. Waiting changes go in the queue's order, top first. A change named on
    another's `Covers:` line leaves your loop and frees its files until that general change is
    approved or rejected, as SKILL.md says. Set `in-review`.
 2. **The subagent edits**: a `skill-editor` (`~/.local/share/llm/agents/skill-editor.md`), in the

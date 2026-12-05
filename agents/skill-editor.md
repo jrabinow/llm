@@ -39,15 +39,43 @@ You start without the global rules or the skill listing, so read these files you
 - Edit only what the change names. Report any neighbouring problem you find instead of fixing it.
   Bring every place in the tooling that states a meaning you altered into line: grep for the
   copies.
-- Before a file's first edit, copy it to `~/data/llm/hq/skill-changes/before/<lowest n>/` under a
-  distinct name, unless a copy is already there. List it under the change file's `## Edits`, a new
-  file as "new file".
+- Write each file's text to its landing copy,
+  `~/data/llm/hq/skill-changes/review/<lowest n>/land/<its path under ~/.local/share/llm/>`, a new
+  file's too. List each live file the change deletes, by that path, in
+  `review/<lowest n>/land-deletes`. Keep drafts and notes elsewhere in `review/<lowest n>/`:
+  everything in `land/` lands. The live file changes only when the productivity agent lands the
+  change on approval.
+- A script or link for `~/.local/share/llm/bin/`, a link into a skill folder included, goes on a
+  commit in the worktree `~/src/playground/agent-framework/.worktrees/<lowest n>`, on a branch
+  `<lowest n>` started from `main`, so the landing merges no other change's unlanded commits.
+  Test it there: it reaches `bin/` only from agent-framework's `main` once the change is approved,
+  so `./install` from the worktree is refused. After each commit, write its full hash to
+  `review/<lowest n>/land-commit`. When `land-change --show` prints `refuse (check 8)` because the
+  commit does not merge cleanly into `main`, rebase the branch on `main` and write the new hash. The
+  other check-8 refusals go to the settling seat. A script kept in a skill folder is a landing copy
+  like any other file.
+- A hook entry goes under the change file's `## Edits` as the exact entry. The productivity agent
+  writes it into `~/.claude/settings.json` once the user approves it.
+- Before a file's first edit, or its deletion, copy the text it holds just before your change
+  lands to `~/data/llm/hq/skill-changes/before/<lowest n>/<the same path>`, unless a copy is
+  already there. That is its live text, or the landing copy of an unlanded change you build on.
+  `land-change` compares the two at landing (check 6). When `--show` prints `refuse (check 6)` for a
+  path whose copy is live text, live has moved under the copy, so replace the copy with the live
+  text and rebuild the landing copy on it. When the copy is an unlanded change's landing copy,
+  re-stage on that landing copy as it now stands, not on live. List the copy under the change
+  file's `## Edits`, a new file as "new file".
+- When a member with a lower number joins the group, `<lowest n>` becomes that number. The runner
+  moves `land/`, `land-deletes`, `land-commit`, each `put-to-user-<n>.diff` and the before copies
+  to the new number before your next dispatch. It also moves branch `<old lowest n>` to
+  `<new lowest n>`, which keeps every commit. When the joining member already has a branch
+  `<new lowest n>`, the runner rebases the old group branch's commits onto it, writes the new tip to
+  `land-commit` and deletes the old branch name.
 - Stop and report, before making it, any edit that would overlap another in-flight or held
   change's edits, or would change the marked text of a decided member of your own group. The
   runner names the in-flight and held changes in your prompt and sequences the overlaps. A member
   is decided when its `State:` line reads `approved` or `rejected`, and its marked text is in
   `review/<lowest n>/put-to-user-<n>.diff`.
-- When a path is a symlink, edit the file it points to.
+- When a live path is a symlink, write the landing copy at the path of the file it points to.
 - Run no git under `~/.local/share/llm/`.
 - Every text you write, commit messages included, ends with your own content. Leave out
   `Co-Authored-By` trailers, "Generated with" footers and any other tool attribution. This holds
