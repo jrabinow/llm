@@ -4,15 +4,11 @@
 
 Hand-roll a substitute for a missing tool only if the user declines its install.
 
-**Where an approved install goes.** A Python tool goes into a virtualenv local to the project, since the user would "much prefer local virtualenvs". Any other tool comes from the **system package manager**. Never install system-wide packages through language-specific package managers (pip, npm, gem).
+**Where an approved install goes.** A project dependency, and any Python tool, goes in the project's own environment:
+- Python: a virtualenv, since the user would "much prefer local virtualenvs". Every `pip install` runs in one.
+- Node: `node_modules` via `package.json`
+- Ruby: Gemfiles and bundler within the project directory
 
-**Identifying the system package manager:**
-- macOS: MacPorts (`sudo port install`)
-- Linux: by `ID` or `ID_LIKE` in `/etc/os-release`: `apt` (debian, ubuntu), `dnf` or on older systems `yum` (fedora, rhel, centos), `pacman` (arch), `apk` (alpine), `zypper` (opensuse), `nix` (nixos)
+Any other tool comes from the **system package manager**, which on macOS is MacPorts (`sudo port install`). Never install system-wide packages through language-specific package managers (pip, npm, gem).
 
 **No curl | bash installs.** Never download and execute installation scripts from the internet. A script piped into a shell runs unreviewed with the user's rights. No package manager records what it does, or can undo it.
-
-**An approved project dependency goes in the project's own environment:**
-- Python: virtualenvs — never `pip install` outside one
-- Node: project-local `node_modules` via `package.json` — never global installs
-- Ruby: Gemfiles and bundler within the project directory
