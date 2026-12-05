@@ -8,9 +8,8 @@ another — record a note before continuing:
 ```
 
 Leave out the third argument when no artifact should have closed it. Keep each argument in single
-quotes, with no apostrophe inside ("did not", not "didn't"). On exit 1 the script wrote nothing
-and says why: fix the call and run it again, or, when it can't find the session id, tell the user
-the note is lost.
+quotes, with no apostrophe inside ("did not", not "didn't"). When tune-note can't find the
+session id, tell the user the note is lost.
 
 The gap between what you predicted and what happened exists nowhere else. A transcript records
 what was said and can only infer the surprise. `/tune` reads these notes to find which
