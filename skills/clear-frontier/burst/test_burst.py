@@ -96,10 +96,13 @@ class FakeAWS:
     """Answers from tables; records every call; fails on a call it has no answer for."""
 
     def __init__(self, live=(), states=None, tokens=None, terminate_ok=(True,), run_ok=True, ended=None,
-                 run_errors=None, zones=('us-west-2d',)):
+                 run_errors=None, zones=('us-west-2d',), schedule_err=None):
         self.live, self.states, self.tokens = list(live), dict(states or {}), dict(tokens or {})
         self.terminate_ok, self.run_ok, self.ended = list(terminate_ok), run_ok, dict(ended or {})
         self.run_errors, self.zones = dict(run_errors or {}), zones
+        self.schedule_err = schedule_err          # create-schedule's error, if it fails
+        self.schedules = {}                       # name: the create-schedule arguments, until deleted
+        self.created = []                         # every create-schedule's arguments, as sent
         self.calls = []
         self.on_run = None
 
@@ -133,6 +136,15 @@ class FakeAWS:
 
     def call(self, *args, dry=False):
         self.calls.append(args[:2])
+        if args[:2] == ('scheduler', 'create-schedule'):
+            if self.schedule_err:
+                return burst.Res(False, None, self.schedule_err)
+            self.schedules[args[args.index('--name') + 1]] = args
+            self.created.append(args)
+            return burst.Res(True, {'ScheduleArn': 'arn:aws:scheduler:x'})
+        if args[:2] == ('scheduler', 'delete-schedule'):
+            self.schedules.pop(args[args.index('--name') + 1], None)
+            return burst.Res(True, {})
         if args[:2] == ('ec2', 'run-instances'):
             if self.on_run:
                 self.on_run(args)
@@ -381,17 +393,17 @@ class Reap(unittest.TestCase):
               live('i-closed', deadline=at(14))]
         es = {i: dict(entry(i), instance=i) for i in ('i-ok', 'i-late', 'i-none', 'i-g')}
         es['c'] = dict(entry('c'), instance='i-closed', end=burst.ts(at(11)))
-        self.assertEqual(burst.reap_targets(es, lv, at(12), False), ['i-late', 'i-none', 'i-closed'])
-        self.assertEqual(len(burst.reap_targets(es, lv, at(12), True)), 4)
-        self.assertEqual(burst.reap_targets(es, [live('i-g', deadline=at(11, 59))], at(12), False), [])
+        self.assertEqual(burst.reap_targets(CFG, es, lv, at(12), False), ['i-late', 'i-none', 'i-closed'])
+        self.assertEqual(len(burst.reap_targets(CFG, es, lv, at(12), True)), 4)
+        self.assertEqual(burst.reap_targets(CFG, es, [live('i-g', deadline=at(11, 59))], at(12), False), [])
 
     def test_only_instances_the_ledger_recorded_launching_are_ever_targets(self):
         lv = [live('i-ours', deadline=at(11)), live('i-stray', deadline=at(11)), live('i-bare', deadline=None),
               live('i-adopted', deadline=at(11))]
         es = {'o': dict(entry('o'), instance='i-ours'),
               'adopt-i-adopted': dict(entry('adopt-i-adopted'), instance='i-adopted', adopted=True)}
-        self.assertEqual(burst.reap_targets(es, lv, at(12), False), ['i-ours'])
-        self.assertEqual(burst.reap_targets(es, lv, at(12), True), ['i-ours'])
+        self.assertEqual(burst.reap_targets(CFG, es, lv, at(12), False), ['i-ours'])
+        self.assertEqual(burst.reap_targets(CFG, es, lv, at(12), True), ['i-ours'])
 
 
 class Ingress(unittest.TestCase):
@@ -1932,6 +1944,502 @@ class SmallTasks(RunBase):
         self.assertEqual(e['overheadSeconds'], 67)
         self.assertEqual(e['estMinutes'], 4.0)
         self.assertTrue(any('WARNING' in str(c) for c in burst.say.call_args_list))
+
+
+class Remote:
+    """Stands in for Box: records each remote script, and every one succeeds."""
+    last = None
+
+    def __init__(self, cfg, host, kh, key):
+        self.cfg, self.host, self.key, self.job = cfg, host, key, '/home/burst/job'
+        self.scripts = []
+        Remote.last = self
+
+    def run(self, script, stdin=None, capture=False, check=True):
+        self.scripts.append(script)
+        return mock.Mock(returncode=0, stdout=b'')
+
+    def as_job(self, script):
+        return f'AS-JOB {script}'
+
+
+class Running(FakeAWS):
+    """A FakeAWS whose launched instance comes up and stays running."""
+
+    def __call__(self, *a):
+        if a[:2] == ('ec2', 'wait'):
+            self.calls.append(a[:2])
+            self.states['i-new'] = 'running'
+            return {}
+        return FakeAWS.__call__(self, *a)
+
+    def describe(self, iid):
+        return {'PublicIpAddress': '198.51.100.1'}
+
+
+class KeptBase(RunBase):
+    """Whole runs, launch to end, with the remote side stubbed: the job's outcome is poll_job's."""
+
+    def setUp(self):
+        super().setUp()
+        self.uploads = []
+        for p in (mock.patch.object(burst, 'Box', Remote), mock.patch.object(burst, 'wait_ssh', lambda b, d: None),
+                  mock.patch.object(burst, 'start_job', lambda b, s, c: None),
+                  mock.patch.object(burst, 'upload', lambda b, local, dest, files: self.uploads.append(dest))):
+            p.start()
+            self.patches.append(p)
+
+    def opts(self, **kw):
+        return super().opts(**dict({'hours': None}, **kw))      # 2M + S + overhead: 3 h, room for a restart's 2 h
+
+    def job(self, aws, outcome=(3, 60), **kw):
+        """A run whose job ends with outcome: (exit, seconds), an exception it raises, or a function
+        that stands in for poll_job."""
+        poll = mock.Mock(return_value=outcome) if isinstance(outcome, tuple) else mock.Mock(side_effect=outcome)
+        with mock.patch.object(burst, 'poll_job', poll), mock.patch.object(burst, 'fetch_results'):
+            return self.go(aws, **kw)
+
+    def events(self, kind):
+        return [e for e in self.led.events() if e['event'] == kind]
+
+
+class DeadlineSchedule(KeptBase):
+    """312: AWS terminates each instance at its deadline, whatever happens to its OS or this Mac."""
+
+    def test_launch_creates_a_schedule_that_terminates_that_instance_at_its_deadline(self):
+        aws = Running()
+        self.assertEqual(self.job(aws, (0, 60)), 0)
+        intent = self.events('intent')[0]
+        args = aws.calls.index(('scheduler', 'create-schedule'))
+        self.assertLess(args, aws.calls.index(('ec2', 'wait')))           # in place before the instance runs
+        self.assertEqual(self.events('scheduled')[0]['name'], 'frontier-burst-i-new')
+        a = aws.created[0]                                                  # what `run` sent
+        self.assertEqual((a[a.index('--name') + 1], a[a.index('--group-name') + 1]),
+                         ('frontier-burst-i-new', 'frontier-burst'))
+        target = json.loads(a[a.index('--target') + 1])
+        self.assertEqual(target['Arn'], 'arn:aws:scheduler:::aws-sdk:ec2:terminateInstances')
+        self.assertEqual(json.loads(target['Input']), {'InstanceIds': ['i-new']})
+        self.assertEqual(target['RoleArn'], CFG['schedulerRole'])
+        expr = a[a.index('--schedule-expression') + 1]
+        self.assertEqual(burst.parse_time(expr[3:-1]), burst.parse_time(intent['deadline']))
+        self.assertEqual(a[a.index('--schedule-expression-timezone') + 1], 'UTC')
+        self.assertEqual(a[a.index('--action-after-completion') + 1], 'DELETE')
+        self.assertEqual(json.loads(a[a.index('--flexible-time-window') + 1]), {'Mode': 'OFF'})
+
+    def test_the_schedule_is_in_utc_whatever_the_deadlines_zone(self):
+        pacific = dt.timezone(dt.timedelta(hours=-8))
+        a = burst.schedule_args(CFG, 'i-1', dt.datetime(2026, 10, 24, 4, 0, tzinfo=pacific))
+        self.assertEqual(a[a.index('--schedule-expression') + 1], 'at(2026-10-24T12:00:00)')
+
+    def test_an_instance_without_a_schedule_is_ended_and_the_run_fails(self):
+        aws = Running(schedule_err='An error occurred (ValidationException): the execution role cannot be assumed')
+        self.assertEqual(self.job(aws, (0, 60)), 1)
+        self.assertEqual(aws.calls.count(('scheduler', 'create-schedule')), 3)
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertNotIn(('ec2', 'wait'), aws.calls)
+        self.assertEqual(self.events('parked'), [])
+        self.assertTrue(any('frontier-burst-scheduler' in str(c) for c in burst.say.call_args_list))
+
+    def test_an_existing_schedule_counts(self):
+        aws = FakeAWS(schedule_err='An error occurred (ConflictException): schedule already exists')
+        burst.schedule_end(self.cfg, aws, self.led, 'a', 'i-1', at(14))
+        self.assertEqual(aws.calls.count(('scheduler', 'create-schedule')), 1)
+        self.assertEqual(self.events('scheduled')[0]['name'], 'frontier-burst-i-1')
+
+    def test_closing_an_entry_deletes_its_schedule_on_every_path(self):
+        for how in ('terminate', 'reconcile'):
+            with self.subTest(how=how):
+                lid = 'e-' + how
+                self.launched('i-' + how, lid)
+                with self.led.locked():
+                    self.led.append({'event': 'scheduled', 'id': lid, 'name': 'frontier-burst-i-' + how})
+                aws = FakeAWS(states={'i-' + how: 'running' if how == 'terminate' else 'terminated'})
+                if how == 'terminate':
+                    burst.terminate_and_close(self.cfg, aws, self.led, ['i-' + how])
+                else:
+                    with self.led.locked():
+                        burst.reconcile(self.cfg, aws, self.led, burst.now())
+                self.assertTrue(self.led.entries()[lid].get('end'))
+                self.assertIn(('scheduler', 'delete-schedule'), aws.calls)
+
+    def test_a_reconcile_schedules_an_instance_left_without_one(self):
+        self.launched('i-1', 'a')                                           # run died before scheduling it
+        with self.led.locked():
+            self.led.append(dict(entry('lost', start=burst.now()), event='intent'))   # response lost
+        aws = FakeAWS(states={'i-1': 'running', 'i-lost': 'pending'}, tokens={'lost': ['i-lost']})
+        with self.led.locked():
+            burst.reconcile(self.cfg, aws, self.led, burst.now())
+        sent = {a[a.index('--name') + 1]: json.loads(json.loads(a[a.index('--target') + 1])['Input'])
+                for a in aws.created}
+        self.assertEqual(sent, {'frontier-burst-i-1': {'InstanceIds': ['i-1']},
+                                'frontier-burst-i-lost': {'InstanceIds': ['i-lost']}})
+        self.assertEqual(sorted(e['id'] for e in self.events('scheduled')), ['a', 'lost'])
+        with self.led.locked():                                             # once is enough
+            burst.reconcile(self.cfg, aws, self.led, burst.now())
+        self.assertEqual(len(aws.created), 2)
+
+    def test_a_reconcile_that_cannot_schedule_goes_on(self):
+        self.launched('i-1', 'a')
+        aws = FakeAWS(states={'i-1': 'running'}, schedule_err='AccessDeniedException')
+        with self.led.locked():
+            self.assertEqual(burst.reconcile(self.cfg, aws, self.led, burst.now()), [])
+        self.assertEqual(self.events('scheduled'), [])
+        self.assertEqual(aws.calls.count(('scheduler', 'create-schedule')), 1)
+
+    def test_an_entry_without_a_schedule_deletes_none(self):
+        self.launched('i-1', 'a')
+        aws = FakeAWS(states={'i-1': 'running'})
+        burst.terminate_and_close(self.cfg, aws, self.led, ['i-1'])
+        self.assertNotIn(('scheduler', 'delete-schedule'), aws.calls)
+
+    def test_the_dry_run_checks_the_schedules_role_exists(self):
+        aws = FakeAWS()
+        seen = []
+        aws.call = lambda *a, dry=False: seen.append(a[:2]) or burst.Res(True, None, 'DryRunOperation')
+        self.assertEqual(self.go(aws, dry_run=True), 0)
+        self.assertIn(('iam', 'get-role'), seen)
+        self.assertIn(('scheduler', 'get-schedule-group'), seen)
+
+
+class KeptInstances(KeptBase):
+    """313: a ready instance whose job fails, or whose run is stopped, waits for a restart."""
+
+    def test_a_failed_job_keeps_its_instance(self):
+        aws = Running()
+        self.assertEqual(self.job(aws, (3, 60)), 3)
+        self.assertNotIn(('terminate', ('i-new',)), aws.calls)
+        e = self.led.entries()[self.events('intent')[0]['id']]
+        self.assertTrue(e['ready'] and e['parked'])
+        self.assertIsNone(e.get('end'))
+        self.assertTrue(os.path.isfile(os.path.join(burst.kept_dir(self.cfg, e['id']), 'login')))
+        park = Remote.last.scripts[-1]
+        self.assertIn(f'sudo tee {burst.IDLE_FILE}', park)
+        self.assertIn('systemctl stop burst-job', park)
+        self.assertIn('frontier-burst-i-new', aws.schedules)                # the schedule stays with it
+
+    def test_a_stopped_run_keeps_its_instance(self):
+        aws = Running()
+        self.assertEqual(self.job(aws, burst.Stop('SIGINT')), 130)
+        self.assertEqual(len(self.events('parked')), 1)
+        self.assertNotIn(('terminate', ('i-new',)), aws.calls)
+
+    def test_a_job_that_exits_0_ends_its_instance(self):
+        aws = Running()
+        self.assertEqual(self.job(aws, (0, 60)), 0)
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertEqual(self.events('parked'), [])
+        self.assertEqual(aws.schedules, {})
+        self.assertEqual(os.listdir(self.d.name).count('kept'), 0)
+
+    def test_an_instance_that_never_became_ready_ends(self):
+        aws = Running()
+        with mock.patch.object(Remote, 'run', lambda s, script, **k: mock.Mock(
+                returncode=1 if 'nft list' in script else 0, stdout=b'')):
+            self.assertEqual(self.job(aws, (3, 60)), 1)
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertEqual(self.events('ready'), [])
+        self.assertEqual(self.events('parked'), [])
+
+    def test_an_instance_near_its_deadline_ends(self):
+        aws = Running()
+        self.assertEqual(self.job(aws, (3, 60), hours=0.05), 3)               # 3 minutes: inside REUSE_MARGIN
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertEqual(self.events('parked'), [])
+
+    def test_an_instance_gone_mid_job_is_closed_not_kept(self):
+        aws = Running()
+
+        def interrupted(*a):
+            aws.states['i-new'] = 'terminated'
+            raise RuntimeError('i-new is terminated: a spot interruption or an outside termination ended the job')
+        self.assertEqual(self.job(aws, interrupted), 1)
+        self.assertEqual(self.events('parked'), [])
+        self.assertTrue(self.events('closed'))
+
+    def test_a_restart_of_the_same_job_reuses_the_instance(self):
+        first = Running()
+        self.job(first, (3, 60))
+        lid = self.events('intent')[0]['id']
+        again = Running(states={'i-new': 'running'}, schedule_err='ConflictException: exists')
+        self.assertEqual(self.job(again, (0, 60), cmd='python3 fixed.py', setup='uv sync'), 0)
+        self.assertNotIn(('ec2', 'run-instances'), again.calls)
+        self.assertEqual(self.setups[1], 0)          # network setup, which points SSH at this Mac, before the claim
+        self.assertEqual(len(self.uploads), 2)                              # the restart sends every upload again
+        self.assertEqual([e['id'] for e in self.events('claimed')], [lid])
+        reclaim = ' '.join(Remote.last.scripts)
+        self.assertIn(f'sudo rm -f {burst.IDLE_FILE}', reclaim)
+        self.assertIn('rm -f .burst/exit', reclaim)
+        self.assertIn('mv .burst/log .burst/log.prev', reclaim)
+        self.assertIn(('terminate', ('i-new',)), again.calls)              # exit 0 ends it
+        self.assertEqual(len(self.events('intent')), 1)
+        self.assertEqual(self.led.entries()[lid]['deadline'], self.events('intent')[0]['deadline'])
+        self.assertFalse(os.path.exists(burst.kept_dir(self.cfg, lid)))
+
+    def test_a_restart_with_hours_needs_that_much_left(self):
+        self.job(Running(), (3, 60))                                         # H = 3 h
+        aws = Running(states={'i-new': 'running'})
+        self.job(aws, (3, 60), hours=4.0)
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertIn(('ec2', 'run-instances'), aws.calls)
+        again = Running(states={'i-new': 'running'})
+        self.job(again, (3, 60), hours=1.0)                                  # the new instance has 4 h
+        self.assertNotIn(('ec2', 'run-instances'), again.calls)
+
+    def test_another_kind_launches_a_new_instance_and_leaves_the_kept_one(self):
+        self.job(Running(), (3, 60))
+        other = Running(states={'i-new': 'running'})
+        other.call = mock.Mock(wraps=other.call)
+        self.job(other, (3, 60), kind='another job')
+        self.assertIn(('ec2', 'run-instances'), other.calls)
+        self.assertEqual(self.events('claimed'), [])
+
+    def test_a_kept_instance_short_of_time_is_ended_and_a_new_one_launched(self):
+        self.job(Running(), (3, 60), hours=2.0)
+        aws = Running(states={'i-new': 'running'})
+        self.job(aws, (3, 60))                                               # needs 2M = 120 min left
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertIn(('ec2', 'run-instances'), aws.calls)
+        self.assertEqual(self.events('claimed'), [])
+
+    def test_a_restart_keeps_the_last_ready_runs_results(self):
+        self.job(Running(), burst.Stop('SIGINT'), results='out/a')
+        lid = self.events('intent')[0]['id']
+        self.assertEqual(self.led.entries()[lid]['keptResults'], 'out/a')
+        seen = {}
+
+        def dies_mid_job(*a):       # what a restart after this run would keep, were it killed here
+            seen['keep'] = self.led.entries()[lid]['keptResults']
+            raise burst.Stop('SIGKILL stand-in')
+        self.job(Running(states={'i-new': 'running'}), dies_mid_job, results='out/b')
+        self.assertTrue(any('-path ./out/a -type d' in x for x in Remote.last.scripts))   # its wipe kept out/a
+        self.assertEqual(seen['keep'], 'out/b')                             # recorded once its wipe was done
+
+    def test_a_reuse_whose_wipe_fails_ends_the_instance(self):
+        self.job(Running(), (3, 60))
+        aws = Running(states={'i-new': 'running'})
+        with mock.patch.object(Remote, 'run', lambda s, script, **k: mock.Mock(
+                returncode=1 if '-empty -delete' in script else 0, stdout=b'')):
+            self.assertEqual(self.job(aws, (0, 60)), 1)
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertEqual(len(self.events('parked')), 1)                     # the first run's only
+        self.assertTrue(any('clearing ~/job' in str(c) for c in burst.say.call_args_list))
+
+    def test_a_reuse_without_its_schedule_ends_the_instance(self):
+        self.job(Running(), (3, 60))
+        aws = Running(states={'i-new': 'running'}, schedule_err='AccessDeniedException')
+        self.assertEqual(self.job(aws, (0, 60)), 1)
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertEqual(len(self.events('parked')), 1)                     # the first run's only
+
+    def test_the_reaper_ends_a_kept_instance_idle_past_its_limit(self):
+        self.job(Running(), (3, 60))
+        e = self.led.entries()[self.events('intent')[0]['id']]
+        aws = FakeAWS(live=[live('i-new', deadline=burst.parse_time(e['deadline']))], states={'i-new': 'running'})
+        aws.schedules['frontier-burst-i-new'] = ()
+        later = burst.now() + dt.timedelta(minutes=31)
+        with mock.patch.object(burst, 'AWS', lambda c: aws), mock.patch.object(burst, 'now', lambda: later), \
+                mock.patch('builtins.print'):
+            with self.assertRaises(SystemExit):
+                burst.cmd_reap(self.cfg, mock.Mock(all=False, dry_run=False))
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertEqual(aws.schedules, {})
+        self.assertFalse(os.path.exists(burst.kept_dir(self.cfg, e['id'])))
+
+    def test_off_ends_a_kept_instance_and_deletes_its_schedule(self):
+        self.job(Running(), (3, 60))
+        aws = FakeAWS(states={'i-new': 'running'})
+        aws.schedules['frontier-burst-i-new'] = ()
+        with mock.patch.object(burst, 'AWS', lambda c: aws), \
+                mock.patch.object(burst, 'not_terminated', lambda a: [('i-new', 'running')]), \
+                mock.patch.object(burst, 'wait_terminated', lambda a, i: []), \
+                mock.patch.object(burst, 'teardown', lambda *a, **k: 0), \
+                mock.patch.object(burst, 'uninstall_reaper', lambda cfg: 'removed'), \
+                mock.patch.object(burst, 'reaper_loaded', lambda c: True), mock.patch('builtins.print'):
+            with self.assertRaises(SystemExit):
+                burst.cmd_off(self.cfg, mock.Mock(dry_run=False))
+        self.assertIn(('terminate', ('i-new',)), aws.calls)
+        self.assertEqual(aws.schedules, {})
+
+    def test_status_names_a_kept_instance(self):
+        self.job(Running(), (3, 60))
+        e = self.led.entries()[self.events('intent')[0]['id']]
+        aws = FakeCloud(self.cfg)
+        aws.live_instances = lambda: [live('i-new', deadline=burst.parse_time(e['deadline']))]
+        with mock.patch.object(burst, 'AWS', lambda c: aws), mock.patch.object(burst, 'reaper_loaded', lambda c: True), \
+                mock.patch('builtins.print') as pr:
+            burst.cmd_status(self.cfg, mock.Mock())
+        self.assertTrue(any("kept for a restart of --kind 'test job'" in str(c) for c in pr.call_args_list))
+        burst.shutil.rmtree(burst.kept_dir(self.cfg, e['id']))              # no key pairs: no restart can claim it
+        with mock.patch.object(burst, 'AWS', lambda c: aws), mock.patch.object(burst, 'reaper_loaded', lambda c: True), \
+                mock.patch('builtins.print') as pr:
+            burst.cmd_status(self.cfg, mock.Mock())
+        self.assertTrue(any('idle, its run gone without keeping it' in str(c) for c in pr.call_args_list))
+
+
+
+class Idle(unittest.TestCase):
+    """When a kept instance counts as idle, which restart may claim it, and when the reaper ends it."""
+
+    def ready(self, **kw):
+        return dict(entry('k'), **dict({'instance': 'i-k', 'ready': burst.ts(at(12, 5)), 'jobKey': 'key', 'pid': 1234}, **kw))
+
+    def test_idle_from_the_park_or_from_its_owners_exit(self):
+        dead, alive = (lambda pid: False), (lambda pid: True)
+        self.assertEqual(burst.idle_since(self.ready(parked=burst.ts(at(12, 30))), alive), at(12, 30))
+        self.assertIsNone(burst.idle_since(self.ready(), alive))                  # its run is still going
+        self.assertEqual(burst.idle_since(self.ready(), dead), at(12, 5))
+        self.assertEqual(burst.idle_since(self.ready(claimed=burst.ts(at(12, 40))), dead), at(12, 40))
+        self.assertIsNone(burst.idle_since(dict(entry('k'), instance='i-k', parked=burst.ts(at(12))), dead))  # never ready
+        self.assertIsNone(burst.idle_since(self.ready(parked=burst.ts(at(12, 30)), end=burst.ts(at(13))), dead))
+
+    def test_the_reaper_ends_an_instance_idle_past_its_limit(self):
+        es = {'k': self.ready(parked=burst.ts(at(12, 30)))}
+        lv = [live('i-k', deadline=at(14))]
+        self.assertEqual(CFG['idleLimitMinutes'], 30)
+        self.assertEqual(burst.reap_targets(CFG, es, lv, at(12, 59), False), [])
+        self.assertEqual(burst.reap_targets(CFG, es, lv, at(13, 1), False), ['i-k'])
+
+    def test_a_restart_claims_only_before_the_reuse_margin(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = dict(CFG, stateDir=d)
+            e = self.ready(parked=burst.ts(at(12, 30)))
+            os.makedirs(burst.kept_dir(cfg, 'k'))
+            open(os.path.join(burst.kept_dir(cfg, 'k'), 'login'), 'w').close()
+            need = dt.timedelta(minutes=30)
+            self.assertEqual(burst.kept_for(cfg, {'k': e}, 'key', need, at(12, 50)), [(e, True)])
+            self.assertEqual(burst.kept_for(cfg, {'k': e}, 'key', need, at(12, 56)), [])    # ends at 13:00
+            self.assertEqual(burst.kept_for(cfg, {'k': e}, 'other', need, at(12, 50)), [])
+            self.assertEqual(burst.kept_for(cfg, {'k': e}, 'key', dt.timedelta(hours=2), at(12, 50)), [(e, False)])
+            os.remove(os.path.join(burst.kept_dir(cfg, 'k'), 'login'))
+            self.assertEqual(burst.kept_for(cfg, {'k': e}, 'key', need, at(12, 50)), [])    # no key pair to log in
+
+    def test_a_run_in_progress_is_not_claimed(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = dict(CFG, stateDir=d)
+            os.makedirs(burst.kept_dir(cfg, 'k'))
+            open(os.path.join(burst.kept_dir(cfg, 'k'), 'login'), 'w').close()
+            e = self.ready(pid=os.getpid())
+            self.assertEqual(burst.kept_for(cfg, {'k': e}, 'key', dt.timedelta(0), at(12, 10)), [])
+
+    def test_the_same_job(self):
+        k = burst.job_key(CFG, 'c7g.4xlarge', 'bench')
+        self.assertEqual(k, burst.job_key(dict(CFG), 'c7g.4xlarge', 'bench'))
+        self.assertNotEqual(k, burst.job_key(CFG, 'c7g.8xlarge', 'bench'))
+        self.assertNotEqual(k, burst.job_key(CFG, 'c7g.4xlarge', 'sweep'))
+        self.assertNotEqual(k, burst.job_key(dict(CFG, bootstrap=CFG['bootstrap'] + ' gcc'), 'c7g.4xlarge', 'bench'))
+
+    def test_the_instance_powers_off_past_its_idle_limit(self):
+        u = burst.user_data(CFG, at(14), 'k', 'ssh-ed25519 AAAA x', 'ssh-ed25519 LOGIN run')
+        self.assertIn(f'[ ! -f {burst.IDLE_FILE} ] || [ \\"$n\\" -lt \\"$(cat {burst.IDLE_FILE})\\" ] || '
+                      '/usr/bin/systemctl poweroff --no-block', u)
+
+    def test_a_kept_instance_counts_each_run_on_it(self):
+        ev = [dict(entry(), event='intent'), {'event': 'launched', 'id': 'a', 'instance': 'i-1'},
+              {'event': 'ready', 'id': 'a', 'at': burst.ts(at(12, 5))},
+              {'event': 'egress', 'id': 'a', 'gb': 0.75}, {'event': 'parked', 'id': 'a', 'at': burst.ts(at(12, 30))},
+              {'event': 'claimed', 'id': 'a', 'at': burst.ts(at(12, 40)), 'pid': 1, 'logGb': 0.05},
+              {'event': 'egress', 'id': 'a', 'gb': 0.75}]
+        e = burst.fold(ev)['a']
+        self.assertEqual((e['egressGb'], e['parks'], e['parked']), (1.5, 1, None))
+        self.assertAlmostEqual(e['otherEgressGb'], burst.other_egress_gb(CFG) + 0.05)
+        self.assertGreater(burst.charge(CFG, e, T0), burst.charge(CFG, entry(), T0))
+        done = dict(e, end=burst.ts(at(13)), jobSeconds=60)
+        self.assertIsNone(burst.overhead_of(done))                         # its time includes waiting
+
+    def test_results_downloaded_by_each_run_add_up_against_the_allowance(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = dict(CFG, stateDir=d, capPer24h=1000)
+            led = burst.Ledger(d)
+            with led.locked():
+                led.append(dict(entry('r', allowance=1.0), event='intent'))
+                led.append({'event': 'egress', 'id': 'r', 'gb': 0.75})
+            with mock.patch.object(burst, 'results_size_gb', return_value=0.75), \
+                    mock.patch.object(burst, 'download'), mock.patch.object(burst, 'say'):
+                burst.fetch_results(cfg, led, mock.Mock(), 'r', 'out:' + d, 'i-5')
+            self.assertEqual(led.entries()['r']['egressGb'], 1.5)
+            with mock.patch.object(burst, 'results_size_gb', return_value=0.75), \
+                    mock.patch.object(burst, 'download') as dl, mock.patch.object(burst, 'say'):
+                burst.fetch_results(dict(cfg, capPer24h=0.0), led, mock.Mock(), 'r', 'out:' + d, 'i-5')
+            dl.assert_not_called()                                          # 0.75 GB more would pass a $0 cap
+
+
+class JobUserBox:
+    """Stands in for Box on this machine with ~/job in a temporary directory. It runs only what goes
+    through as_job, as the job user's commands; the rest (sudo, systemctl) it records and skips."""
+
+    def __init__(self, job):
+        self.job, self.skipped = job, []
+
+    def as_job(self, script):
+        return 'AS-JOB ' + script
+
+    def run(self, script, stdin=None, capture=False, check=True):
+        if not script.startswith('AS-JOB '):
+            self.skipped.append(script)
+            return mock.Mock(returncode=0, stdout=b'')
+        p = subprocess.run(['/bin/bash', '-c', script[len('AS-JOB '):]], capture_output=True)
+        if check and p.returncode:
+            raise RuntimeError(p.stderr.decode())
+        return p
+
+
+class Wipe(unittest.TestCase):
+    """A reuse empties ~/job but .burst, as the job user, and follows no symlink."""
+
+    def test_a_reuse_leaves_only_burst_s_own_files(self):
+        with tempfile.TemporaryDirectory() as job, tempfile.TemporaryDirectory() as elsewhere:
+            def put(name, text='left'):
+                os.makedirs(os.path.dirname(os.path.join(job, name)), exist_ok=True)
+                with open(os.path.join(job, name), 'w') as f:
+                    f.write(text)
+            with open(os.path.join(elsewhere, 'sentinel'), 'w') as f:
+                f.write('keep')
+            for name in ('out/r.csv', 'ckpt/step-9.pt', 'repo/lib/b.py', 'repo/.venv/bin/python', 'top.txt',
+                         'ro/sub/f', 'locked/in/g', '.burst/log', '.burst/run.sh'):
+                put(name)
+            os.symlink(elsewhere, os.path.join(job, 'link'))
+            os.symlink(elsewhere, os.path.join(job, 'repo', 'lib', 'link'))
+            os.chmod(os.path.join(job, 'ro', 'sub'), 0o555)
+            os.chmod(os.path.join(job, 'ro'), 0o555)                        # the job made it read-only
+            os.chmod(os.path.join(job, 'locked'), 0)                         # and this one unreadable
+            burst.reclaim(JobUserBox(job))
+            self.assertEqual(sorted(os.listdir(job)), ['.burst'])
+            self.assertEqual(sorted(os.listdir(os.path.join(job, '.burst'))), ['log.prev', 'run.sh'])
+            self.assertEqual(os.listdir(elsewhere), ['sentinel'])           # nothing followed through a link
+
+    def test_the_kept_runs_results_survive_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as job, tempfile.TemporaryDirectory() as elsewhere:
+            def put(name, text='left'):
+                os.makedirs(os.path.dirname(os.path.join(job, name)), exist_ok=True)
+                with open(os.path.join(job, name), 'w') as f:
+                    f.write(text)
+            for name in ('out/ckpt/step-9.pt', 'out/ckpt/sub/meta.json', 'out/other.csv', 'repo/a.py', '.burst/log'):
+                put(name)
+            os.chmod(os.path.join(job, 'out', 'ckpt'), 0o555)               # read-only, as a job may leave it
+            burst.reclaim(JobUserBox(job), burst.kept_results('out/ckpt:./local'))
+            left = sorted(os.path.relpath(os.path.join(r, n), job) for r, ds, fs in os.walk(job) for n in fs)
+            self.assertEqual(left, ['.burst/log.prev', 'out/ckpt/step-9.pt', 'out/ckpt/sub/meta.json'])
+            # results reached through a symlink are not kept, and the link's target is untouched
+            os.symlink(elsewhere, os.path.join(job, 'lnk'))
+            with open(os.path.join(elsewhere, 'sentinel'), 'w') as f:
+                f.write('keep')
+            burst.reclaim(JobUserBox(job), 'lnk')
+            self.assertEqual(sorted(os.listdir(job)), ['.burst'])
+            self.assertEqual(os.listdir(elsewhere), ['sentinel'])
+            # nor through a symlinked parent: out -> elsewhere, keep out/ckpt
+            os.makedirs(os.path.join(elsewhere, 'ckpt'))
+            with open(os.path.join(elsewhere, 'ckpt', 'step'), 'w') as f:
+                f.write('theirs')
+            os.symlink(elsewhere, os.path.join(job, 'out'))
+            burst.reclaim(JobUserBox(job), 'out/ckpt')
+            self.assertEqual(sorted(os.listdir(job)), ['.burst'])
+            self.assertEqual(sorted(os.listdir(elsewhere)), ['ckpt', 'sentinel'])
+            self.assertEqual(os.listdir(os.path.join(elsewhere, 'ckpt')), ['step'])
+
+    def test_kept_results_stay_inside_the_job_directory(self):
+        cases = {None: None, 'out': 'out', 'out/:x': 'out', './a/b/': 'a/b', '..ck': '..ck', '.': None,
+                 '../x': None, '..': None, '/x': None, '.burst': None, '.burst/x': None, 'run*': None}
+        self.assertEqual({x: burst.kept_results(x) for x in cases}, cases)
 
 
 if __name__ == '__main__':

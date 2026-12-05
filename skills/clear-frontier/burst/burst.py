@@ -52,59 +52,86 @@ commands. `status` lists both, and `approve-installs` records the user's approva
 job makes, in --setup or --cmd, goes to the user with its exact command, as
 rules/environment/package-management.md says. Start no such run until the user has approved them;
 `run` can't check this itself. Burst mode expires `idleExpiryHours` after the later of its
-activation and the last run, and never while a run is open. `run` sets the network up itself
-(frontier-vpc-setup's logic, which repairs what is missing). `off` terminates every instance the
-ledger recorded launching, waits until each is terminated, tears the network down, then uninstalls
-the reaper. A burst-tagged instance the ledger did not record launching isn't burst's to end, so
-`off` leaves it running. While it lives, teardown refuses and each `reap` pass retries `off`. An
-`off` that stops partway leaves <stateDir>/off-pending.json, and every `reap` pass reruns it until
-teardown completes. A run refuses when its estimated job time M is under smallTaskFactor x the
-median overhead (boot, `--setup`, upload, download and terminate) of past runs plus this job's own
-setup (--est-setup-minutes): a burst pays only when the job dwarfs it. The job's recorded time
-starts once the setup has finished. Without --hours, H is 2M + S + the median overhead, rounded up
-to whole hours, at most maxHours. Each ledger entry records the run's --kind and the first 200
-characters of its --cmd.
+activation and the last run, and never while a run is open or an instance is kept for a restart.
+`run` sets the network up itself (frontier-vpc-setup's logic, which repairs what is missing). `off`
+terminates every instance the ledger recorded launching, waits until each is terminated, tears the
+network down, then uninstalls the reaper. A burst-tagged instance the ledger did not record
+launching isn't burst's to end, so `off` leaves it running. While it lives, teardown refuses and
+each `reap` pass retries `off`. An `off` that stops partway leaves <stateDir>/off-pending.json, and
+every `reap` pass reruns it until teardown completes. A run refuses when its estimated job time M is
+under smallTaskFactor x the median overhead (boot, `--setup`, upload, download and terminate) of
+past runs whose instance was never kept, plus this job's own setup (--est-setup-minutes): a burst
+pays only when the job dwarfs it. The job's recorded time starts once the setup has finished.
+Without --hours, H is 2M + S + the median overhead, rounded up to whole hours, at most maxHours.
+Each ledger entry records the run's --kind and the first 200 characters of its --cmd.
 
-`run` launches one spot instance whose hard deadline is launch + H hours, uploads the directories
-into the job user's ~/job, runs the setup and the command there detached from the SSH session,
-downloads the results, and terminates the instance, also on an error, Ctrl-C, SIGTERM or SIGHUP. The
-deadline is enforced on the instance by a systemd timer that re-arms at every boot, and the job runs
-as a user without sudo, so it cannot cancel it; `reap`, run every 15 minutes by the reaper,
-terminates any instance the ledger recorded launching once it is past its deadline, as a second
-backstop, and runs `off` once burst mode has expired or while an `off` is unfinished. The job user
-cannot reach the instance metadata service, and its own outbound traffic is capped at `jobEgressGb`
-by an nftables quota.
+`run` runs one job on a spot instance, new or kept for a restart. A new one's hard deadline is
+launch + H hours. `run` uploads the directories into the job user's ~/job, runs the setup and the
+command there detached from the SSH session, and downloads the results. A job that exits 0 ends its
+instance, and so does a run that stops before the instance is ready: SSH up, network limits checked,
+bootstrap run. After that, a failed job, an error, Ctrl-C, SIGTERM or SIGHUP stops the job and keeps
+the instance for a restart, recorded in the ledger. A kept instance ends `idleLimitMinutes` after it
+went idle, or at its deadline if sooner. A restart of the same job reuses it: the same --kind,
+instance type and install commands, with at least H left before the deadline when --hours is given,
+else 2M + S minutes. Its ~/job starts empty but for burst's own .burst and the --results directory
+of the last run on it to get past its wipe or bootstrap. A restart that changes --results finds the
+new path empty. Every upload is sent again, and --setup reruns. A restart that needs checkpoints
+keeps them under --results or uploads them again. The deadline never moves. A matching instance with
+too little time left is ended, and the restart launches a new one.
+
+Three layers end each instance at its deadline. On the instance, a systemd timer re-arms at every
+boot and checks every minute; it also powers off past the idle limit. The job runs as a user without
+sudo, so it cannot cancel either. In AWS, a one-time EventBridge Scheduler schedule, which `run`
+creates in `scheduleGroup` at launch, terminates that instance id at its deadline. A reconcile gives
+one to any instance the ledger recorded launching that lacks it. A run whose schedule can't be
+created ends its instance and exits 1. On this Mac, `reap`, run every 15 minutes by the reaper,
+terminates any instance the ledger recorded launching once it is past its deadline or its idle
+limit, and runs `off` once burst mode has expired or while an `off` is unfinished. Closing an
+instance's ledger entry deletes its schedule; a schedule left behind fires on an instance already
+gone, then deletes itself. The job user cannot reach the instance metadata service, and its own
+outbound traffic is capped at `jobEgressGb` by an nftables quota.
+
+The schedule runs as `schedulerRole` in config.json, a role the user creates once with the group.
+Only schedules in that group may assume it, and it may only terminate instances carrying both burst
+tags. So that an instance left running is noticed, an AWS Budgets alert on the account, which the
+user sets up once, emails them when the account's spend passes its monthly limit.
 
 The reaper needs live credentials for `profile` in config.json. Once that sign-in lapses, every
 reaper pass fails: no instance past its deadline is terminated from here, and no `off` runs at
 expiry. `status` then opens with an AWS PROBLEM line naming the sign-in, shows the reaper's last
 pass and burst mode from this Mac, and exits 1. That lasts until the user signs in again. Each
-instance still ends at its own deadline. The network left up holds nothing billed while idle: a VPC,
-an internet gateway, a route table, subnets and a security group, with no NAT gateway or Elastic IP.
-An instance's public address and volume end with it.
+instance's own timer still ends it at its deadline, unless its OS fails before or while the timer
+runs. Its AWS schedule ends it once it has one, at launch or at the next reconcile. The budget alert
+is the backstop. The network left up holds nothing billed while idle: a VPC, an internet gateway, a route
+table, subnets and a security group, with no NAT gateway or Elastic IP. An instance's public address
+and volume end with it.
 
 The cap is a rolling 24 hours: a launch is refused if the full charge of every ledger entry still
 inside the last 24 hours, plus the new run's full charge, would pass `capPer24h`. A run's charge is
 one figure, used both for the check and in the ledger: (max spot price + public IPv4 + its EBS
 volume, per hour) x (H + marginMinutes), plus its data out at the data-out price: the results
-allowance (or the measured results, if larger), the job's capped outbound traffic, and the log.
+allowance (or the results downloaded over all its runs, if larger), the job's capped outbound
+traffic, and the log of each run on it.
 
 Settings live in config.json beside this file (FRONTIER_BURST_CONFIG names another). The ledger
 is <stateDir>/ledger.jsonl, append-only, written only under <stateDir>/ledger.lock. One more lock,
 <stateDir>/mode.lock, serialises `on`, `off`, and `run` from its burst-mode check through network
-setup to the launch, so no run launches after an `off` has begun and no two runs set the network
-up at once. Each reaper pass records its time and outcome in <stateDir>/reaper-pass.json.
+setup to the launch or the claim of a kept instance, so no run starts after an `off` has begun and
+no two runs set the network up at once. Each reaper pass records its time and outcome in
+<stateDir>/reaper-pass.json.
 
 Each run generates two key pairs: the instance's SSH host key and the key `run` logs in with,
 whose public half goes into the user-data. Anyone in the account who can read instance attributes
 can read a run's user-data, and so the host key. That key only guards the SSH connection to that
-one short-lived instance, and is discarded with it.
+one short-lived instance. Both pairs are discarded with it; while it is kept for a restart they wait
+in <stateDir>/kept/<ledger id>/.
 """
 import argparse
 import contextlib
 import datetime as dt
 import fcntl
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -128,9 +155,12 @@ STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 INTENT_GRACE = dt.timedelta(minutes=10)    # an unresolved launch counts until this long has passed
 VANISH_GRACE = dt.timedelta(hours=2)       # a describe-by-id NotFound counts as gone only after this
 REAP_GRACE = dt.timedelta(minutes=2)
+REUSE_MARGIN = dt.timedelta(minutes=5)     # no instance is kept, or claimed, this close to its end
 JOB = '/home/{user}/job'
 NONCE_TAG = 'burst:nonce'
 NFT_INSTALL = 'dnf install -y -q nftables'   # run as root at first boot, before the job user's limits load
+IDLE_FILE = '/etc/burst-idle-until'          # a kept instance powers off past the epoch in it
+SCHEDULE_TARGET = 'arn:aws:scheduler:::aws-sdk:ec2:terminateInstances'
 
 
 class Stop(Exception):
@@ -234,8 +264,17 @@ def fold(events):
             out[lid]['failed'] = True
         elif k == 'closed':
             out[lid]['end'] = ev['end']
-        elif k == 'egress':
-            out[lid]['egressGb'] = max(out[lid].get('egressGb', 0.0), ev['gb'])
+        elif k == 'egress':      # one per run on the instance
+            out[lid]['egressGb'] = out[lid].get('egressGb', 0.0) + ev['gb']
+        elif k == 'ready':      # at launch, and again after each reuse's wipe
+            out[lid].update(ready=ev['at'], keptResults=ev.get('results'))
+        elif k == 'parked':
+            out[lid].update(parked=ev['at'], parks=out[lid].get('parks', 0) + 1)
+        elif k == 'claimed':
+            out[lid].update(parked=None, pid=ev['pid'], claimed=ev['at'])
+            out[lid]['otherEgressGb'] += ev.get('logGb', 0.0)
+        elif k == 'scheduled':
+            out[lid]['schedule'] = ev['name']
         elif k == 'job':
             out[lid].update(jobSeconds=ev.get('seconds'), exit=ev.get('exit'))
         elif k == 'timing':
@@ -245,9 +284,12 @@ def fold(events):
 
 def overhead_of(e):
     """Seconds of a finished run spent on anything but the job: launch to job start, job end to
-    terminated. None for a run without both a job record and an end."""
+    terminated. None for a run without both a job record and an end, and for an instance ever kept
+    for a restart, whose time includes waiting."""
     if e.get('overheadSeconds') is not None:
         return e['overheadSeconds']
+    if e.get('parks'):
+        return None
     if e.get('end') and e.get('jobSeconds') is not None and not e.get('failed'):
         return (parse_time(e['end']) - parse_time(e['start'])).total_seconds() - e['jobSeconds']
     return None
@@ -611,11 +653,13 @@ def nft_rules(cfg):
 def user_data(cfg, deadline, host_private, host_public, login_public):
     """cloud-config: our host key (so the first connection is verified), the run's login key, the
     job user without sudo and with its network limited, and the deadline: a file, a check at every
-    boot, and a timer every minute."""
+    boot, and a timer every minute. The timer's check also powers off past IDLE_FILE, which `run`
+    writes when it keeps the instance for a restart."""
     epoch = int(deadline.timestamp())
     key = '\n'.join('    ' + line for line in host_private.strip().splitlines())
-    check = ('#!/bin/bash\n[ "$(date +%s)" -lt "$(cat /etc/burst-deadline)" ] || '
-             '/usr/bin/systemctl poweroff --no-block\n')
+    check = ('#!/bin/bash\nn=$(date +%s)\n[ "$n" -lt "$(cat /etc/burst-deadline)" ] || '
+             '/usr/bin/systemctl poweroff --no-block\n'
+             f'[ ! -f {IDLE_FILE} ] || [ "$n" -lt "$(cat {IDLE_FILE})" ] || /usr/bin/systemctl poweroff --no-block\n')
     return f'''#cloud-config
 ssh_deletekeys: true
 ssh_genkeytypes: []
@@ -740,10 +784,150 @@ def launch(aws, args, token, attempts=3, pause=5):
     return None, err, False
 
 
+# ---------------------------------------------------------------- the AWS-side deadline
+
+def schedule_name(cfg, iid):
+    return f'{cfg["tags"]["purpose"]}-{iid}'
+
+
+def schedule_args(cfg, iid, deadline):
+    """create-schedule: a one-time EventBridge Scheduler schedule in scheduleGroup that terminates iid
+    at its deadline, run as schedulerRole, which deletes itself once it has fired."""
+    return ['scheduler', 'create-schedule', '--name', schedule_name(cfg, iid), '--group-name', cfg['scheduleGroup'],
+            '--schedule-expression', f'at({deadline.astimezone(UTC):%Y-%m-%dT%H:%M:%S})',
+            '--schedule-expression-timezone', 'UTC', '--flexible-time-window', json.dumps({'Mode': 'OFF'}),
+            '--action-after-completion', 'DELETE', '--description', f'{PROG}: terminate {iid} at its deadline',
+            '--target', json.dumps({'Arn': SCHEDULE_TARGET, 'RoleArn': cfg['schedulerRole'],
+                                    'Input': json.dumps({'InstanceIds': [iid]})})]
+
+
+def schedule_end(cfg, aws, ledger, lid, iid, deadline, attempts=3, pause=5):
+    """Make sure the schedule that terminates iid at its deadline exists, and record it. One that
+    exists already (ConflictException) counts. RuntimeError when none exists after the retries."""
+    err = ''
+    for n in range(attempts):
+        r = aws.call(*schedule_args(cfg, iid, deadline))
+        if r.ok or 'ConflictException' in r.err:
+            event = {'event': 'scheduled', 'id': lid, 'name': schedule_name(cfg, iid)}
+            if ledger.held:      # reconcile's caller holds the lock already
+                ledger.append(event)
+            else:
+                with ledger.locked():
+                    ledger.append(event)
+            return
+        err = r.err
+        if n + 1 < attempts:
+            time.sleep(pause)
+    raise RuntimeError(f'create-schedule failed for {iid} ({err}), so it has no AWS-side deadline and `run` ends '
+                       f'it. The schedule runs as {cfg["schedulerRole"]}, schedulerRole in config.json; tell the '
+                       'user, with this error')
+
+
+def unschedule(cfg, aws, e):
+    """Delete the entry's schedule, if it has one. A failed delete is left alone: the schedule fires
+    on an instance already gone, then deletes itself."""
+    if e.get('schedule'):
+        aws.call('scheduler', 'delete-schedule', '--name', e['schedule'], '--group-name', cfg['scheduleGroup'])
+
+
+# ---------------------------------------------------------------- instances kept for a restart
+
+def kept_dir(cfg, lid):
+    """Where a kept instance's two key pairs wait for a restart."""
+    return os.path.join(cfg['stateDir'], 'kept', lid)
+
+
+def job_key(cfg, itype, kind):
+    """What makes a restart the same job: its --kind, its instance type and the instance's install
+    commands. --cmd, --setup, the uploads and --results may differ."""
+    return hashlib.sha256(json.dumps([kind, itype, instance_installs(cfg)]).encode()).hexdigest()[:16]
+
+
+def pid_alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def idle_since(e, alive=pid_alive):
+    """When the entry's ready instance went idle: kept by `run`, or held by a `run` that has since
+    exited. None while a run uses it, before it is ready, and once it is closed."""
+    if e.get('end') or e.get('failed') or e.get('adopted') or not e.get('ready'):
+        return None
+    if e.get('parked'):
+        return parse_time(e['parked'])
+    if alive(e.get('pid')):
+        return None
+    return parse_time(e.get('claimed') or e['ready'])
+
+
+def idle_end(cfg, e, alive=pid_alive):
+    """When an idle instance ends for having waited idleLimitMinutes, else None."""
+    since = idle_since(e, alive)
+    return None if since is None else since + dt.timedelta(minutes=cfg['idleLimitMinutes'])
+
+
+def idle_label(cfg, e):
+    """How `status` and `ledger` name an idle instance: one a restart can claim has its key pairs."""
+    if os.path.isfile(os.path.join(kept_dir(cfg, e['id']), 'login')):
+        return f'kept for a restart of --kind {e.get("kind")!r}'
+    return 'idle, its run gone without keeping it for a restart'
+
+
+def kept_for(cfg, entries, key, need, at, alive=pid_alive):
+    """[(entry, whether `need` is left before its deadline)]: the idle instances a restart with this
+    job key may claim at `at`, latest deadline first. Each has its key pairs, and its idle limit more
+    than REUSE_MARGIN away, so no reaper pass ends it mid-claim."""
+    out = []
+    for e in entries.values():
+        end = idle_end(cfg, e, alive)
+        if (end is None or e.get('jobKey') != key or end - REUSE_MARGIN <= at
+                or not os.path.isfile(os.path.join(kept_dir(cfg, e['id']), 'login'))):
+            continue
+        out.append((e, parse_time(e['deadline']) - at >= need))
+    return sorted(out, key=lambda x: x[0]['deadline'], reverse=True)
+
+
+def claim_kept(cfg, aws, ledger, key, need):
+    """(the kept entry this run has claimed, or None; [the matching kept instances with too little
+    time left]). Under the ledger lock, after a reconcile, and only an instance EC2 shows running."""
+    short = []
+    with ledger.locked():
+        problems = reconcile(cfg, aws, ledger, now())
+        if problems:
+            die('; '.join(problems), 1)
+        at = now()
+        for e, enough in kept_for(cfg, ledger.entries(), key, need, at):
+            if aws.state_by_id(e['instance'])[0] != 'running':
+                continue
+            if not enough:
+                short.append(e['instance'])
+                continue
+            ledger.append({'event': 'claimed', 'id': e['id'], 'at': ts(at), 'pid': os.getpid(),
+                           'logGb': cfg['logCapMb'] / 1000})
+            return ledger.entries()[e['id']], short
+    return None, short
+
+
 # ---------------------------------------------------------------- reconcile and terminate
 
+def close_entry(cfg, aws, ledger, e, end, how):
+    """Close the entry of an instance that is gone, delete its schedule and its kept key pairs."""
+    ledger.append({'event': 'closed', 'id': e['id'], 'end': ts(end), 'how': how})
+    unschedule(cfg, aws, e)
+    shutil.rmtree(kept_dir(cfg, e['id']), ignore_errors=True)
+
+
 def reconcile(cfg, aws, ledger, at):
-    """Resolve the ledger against EC2, under the lock. Returns the problems that block a launch."""
+    """Resolve the ledger against EC2, under the lock. An instance the ledger recorded launching that
+    still lives without its deadline schedule gets one, as when run-instances' response was lost or
+    `run` died before scheduling. Returns the problems that block a launch."""
     assert ledger.held
     problems = []
     for e in list(ledger.entries().values()):
@@ -754,13 +938,19 @@ def reconcile(cfg, aws, ledger, at):
             found = aws.find_by_token(e['id'])
             if found:
                 ledger.append({'event': 'launched', 'id': e['id'], 'instance': found[0]['instance']})
-            elif age > INTENT_GRACE:
-                ledger.append({'event': 'failed', 'id': e['id']})
-            continue
+                e = dict(e, instance=found[0]['instance'])
+            else:
+                if age > INTENT_GRACE:
+                    ledger.append({'event': 'failed', 'id': e['id']})
+                continue
         st, ended = aws.state_by_id(e['instance'])
         if st in GONE_STATES or (st == 'notfound' and age > VANISH_GRACE):
-            end = end_of(at, parse_time(e['deadline']), ended)
-            ledger.append({'event': 'closed', 'id': e['id'], 'end': ts(end), 'how': st})
+            close_entry(cfg, aws, ledger, e, end_of(at, parse_time(e['deadline']), ended), st)
+        elif st in LIVE_STATES and not e.get('schedule') and not e.get('adopted'):
+            try:
+                schedule_end(cfg, aws, ledger, e['id'], e['instance'], parse_time(e['deadline']), attempts=1)
+            except RuntimeError as err:
+                say(f'{err}. Its own timer and the reaper still end it; the next reconcile tries again')
     known = {e.get('instance') for e in ledger.entries().values()}
     for inst in aws.live_instances():
         if inst['instance'] in known:
@@ -789,8 +979,8 @@ def terminate_and_close(cfg, aws, ledger, iids, attempts=3, pause=5):
         for iid in iids:
             st, ended = aws.state_by_id(iid)
             if iid in by_inst and st in GONE_STATES:
-                end = end_of(now(), parse_time(by_inst[iid]['deadline']), ended)
-                ledger.append({'event': 'closed', 'id': by_inst[iid]['id'], 'end': ts(end), 'how': st})
+                e = by_inst[iid]
+                close_entry(cfg, aws, ledger, e, end_of(now(), parse_time(e['deadline']), ended), st)
     say(f'terminated {" ".join(iids)}')
     return True
 
@@ -808,15 +998,21 @@ def lost_launches(aws, entries):
             for f in aws.find_by_token(e['id'])}
 
 
-def reap_targets(entries, live, at, everything):
+def reap_targets(cfg, entries, live, at, everything, alive=pid_alive):
     """The live instances to terminate, all of them ones the ledger recorded launching: with
-    everything, each one; else those past their deadline, without a deadline tag, or closed."""
+    everything, each one; else those past their deadline or their idle limit, without a deadline
+    tag, or closed."""
     ours = [i for i in live if i['instance'] in recorded_instances(entries)]
     if everything:
         return [i['instance'] for i in ours]
     closed = {e.get('instance') for e in entries.values() if e.get('end')}
+    idle = set()
+    for e in entries.values():
+        end = idle_end(cfg, e, alive)
+        if end is not None and at > end:
+            idle.add(e['instance'])
     return [i['instance'] for i in ours
-            if i['deadline'] is None or at > i['deadline'] + REAP_GRACE or i['instance'] in closed]
+            if i['deadline'] is None or at > i['deadline'] + REAP_GRACE or i['instance'] in closed | idle]
 
 
 # ---------------------------------------------------------------- uploads
@@ -1008,6 +1204,7 @@ def plan(cfg, aws, o, net):
 
 
 def cmd_run(cfg, o):
+    o.hours_given = o.hours is not None
     if o.hours is None:
         o.hours = default_hours(cfg, Ledger(cfg['stateDir']).entries(), o.est_minutes, o.est_setup_minutes)
     if not 0 < o.hours <= cfg['maxHours']:
@@ -1037,7 +1234,7 @@ def cmd_run(cfg, o):
 
 def run_locked(cfg, o, ups, lock):
     """cmd_run from the burst-mode check on, entered holding the state lock (none for a dry run),
-    which it releases once the instance is launched."""
+    which it releases once it has launched an instance or claimed a kept one."""
     mode = burst_mode(cfg)
     if not mode and not o.dry_run:
         die(f'burst mode is off: the job waits, and the coordinator may ask the user to turn it on with '
@@ -1066,9 +1263,25 @@ def run_locked(cfg, o, ups, lock):
     net = aws.network()
     if net is None:
         net = stand_in_network(aws)
+    ledger = Ledger(cfg['stateDir'])
+    key = job_key(cfg, o.type or cfg['defaultType'], o.kind)
+    need = (dt.timedelta(hours=o.hours) if o.hours_given
+            else dt.timedelta(minutes=2 * o.est_minutes + o.est_setup_minutes))
+    if o.dry_run:
+        kept = [e for e, enough in kept_for(cfg, ledger.entries(), key, need, now()) if enough]
+        if kept:
+            say(f'a real run would reuse {kept[0]["instance"]}, kept for a restart of this job, if EC2 shows it running')
+    else:
+        kept, short = claim_kept(cfg, aws, ledger, key, need)
+        if short:
+            say(f'ending {" ".join(short)}, kept for this job but with under {need.total_seconds() / 60:.0f} min '
+                f'({"--hours" if o.hours_given else "2M + S"}) before its deadline; launching a new instance')
+            terminate_and_close(cfg, aws, ledger, short)
+        if kept:
+            lock.release()
+            run_on(cfg, o, ups, aws, ledger, kept=kept)
     itype, zones = plan(cfg, aws, o, net)
     allowance = cfg['egressAllowanceGb'] if o.results_gb is None else o.results_gb
-    ledger = Ledger(cfg['stateDir'])
     zone, price, max_price = zones[0]
     entry = new_entry(cfg, 'plan', itype, zone, price, max_price, o.hours, now(), allowance)
     cost = charge(cfg, entry, parse_time(entry['start']))
@@ -1078,9 +1291,17 @@ def run_locked(cfg, o, ups, lock):
     if o.dry_run:
         entry['estMinutes'], entry['estSetupMinutes'] = o.est_minutes, o.est_setup_minutes
         return dry_run(cfg, aws, net, entry, cost, mode, approved)
+    run_on(cfg, o, ups, aws, ledger, launch=(net, itype, zones, allowance, key), lock=lock)
 
-    work = tempfile.mkdtemp(prefix='burst-', dir=cfg['stateDir'])
-    iid = lid = None
+
+def run_on(cfg, o, ups, aws, ledger, kept=None, launch=None, lock=None):
+    """The run from its launch, or from its claim of a kept instance, to its end. A job that exits 0
+    ends the instance, and so does any end before the instance is ready, which for a kept one is
+    before its ~/job is wiped; any other end keeps a ready instance for a restart. Exits with the
+    job's code, 130 on a signal, else 1."""
+    work = kept_dir(cfg, kept['id']) if kept else tempfile.mkdtemp(prefix='burst-', dir=cfg['stateDir'])
+    iid, lid = (kept['instance'], kept['id']) if kept else (None, None)
+    box, ready, deadline = None, False, None
     got = {}   # launch_in_some_zone records the instance here before signals are let through
 
     def on_signal(signum, frame):
@@ -1089,37 +1310,49 @@ def run_locked(cfg, o, ups, lock):
         signal.signal(s_, on_signal)
     rc = 1
     try:
-        priv, pub = keypair(work, 'hostkey')
-        login = keypair(work, 'login')[1]
-        ip = my_ip()
-        try:
-            entry, err = launch_in_some_zone(cfg, aws, ledger, net, itype, zones, o.hours, allowance, ip, priv, pub, got,
-                                             {'kind': o.kind, 'cmd': o.cmd[:200]}, login)
-        finally:
-            iid = got.get('iid')
-            lock.release()
-        if err:
-            raise RuntimeError(f'run-instances reported failure ({err}), but {iid} exists: ending it')
-        lid = entry['id']
-        deadline = parse_time(entry['deadline'])
-        say(f'launched {iid} in {entry["zone"]}; it ends itself by {entry["deadline"]}')
-        aws('ec2', 'wait', 'instance-running', '--instance-ids', iid)
-        say('running; waiting for SSH')
-        host = aws.describe(iid)['PublicIpAddress']
-        kh = os.path.join(work, 'known_hosts')
-        with open(kh, 'w') as f:
-            f.write(f'{host} {" ".join(pub.split()[:2])}\n')
-        box = Box(cfg, host, kh, os.path.join(work, 'login'))
-        wait_ssh(box, min(deadline, now() + dt.timedelta(minutes=10)))
-        # SSH answers before cloud-init has created the job user and its network limits.
-        ci = box.run('cloud-init status --wait --long 2>&1 | tail -5', capture=True, check=False)
-        if box.run('sudo nft list table inet burst', capture=True, check=False).returncode != 0:
-            raise RuntimeError('the job user\'s network limits are not in place on the instance; nothing ran. '
-                               'cloud-init: ' + ci.stdout.decode(errors='replace').strip().replace('\n', ' | '))
-        say('SSH up; bootstrapping')
-        if cfg.get('bootstrap'):
-            box.run(cfg['bootstrap'])
-        say('bootstrap done; uploading')
+        if kept:
+            deadline = parse_time(kept['deadline'])
+            say(f'reusing {iid}, kept for a restart of this job; it still ends itself by {kept["deadline"]}')
+            schedule_end(cfg, aws, ledger, lid, iid, deadline)
+            box = box_for(cfg, aws, iid, work)
+            reclaim(box, kept.get('keptResults'))
+            with ledger.locked():      # the next restart's wipe keeps this run's --results
+                ledger.append({'event': 'ready', 'id': lid, 'at': ts(now()), 'results': kept_results(o.results)})
+            ready = True
+        else:
+            net, itype, zones, allowance, key = launch
+            priv, pub = keypair(work, 'hostkey')
+            login = keypair(work, 'login')[1]
+            ip = my_ip()
+            try:
+                entry, err = launch_in_some_zone(cfg, aws, ledger, net, itype, zones, o.hours, allowance, ip, priv, pub,
+                                                 got, {'kind': o.kind, 'cmd': o.cmd[:200], 'jobKey': key,
+                                                       'pid': os.getpid()}, login)
+            finally:
+                iid = got.get('iid')
+                lock.release()
+            if err:
+                raise RuntimeError(f'run-instances reported failure ({err}), but {iid} exists: ending it')
+            lid = entry['id']
+            deadline = parse_time(entry['deadline'])
+            say(f'launched {iid} in {entry["zone"]}; it ends itself by {entry["deadline"]}')
+            schedule_end(cfg, aws, ledger, lid, iid, deadline)
+            aws('ec2', 'wait', 'instance-running', '--instance-ids', iid)
+            say('running; waiting for SSH')
+            box = box_for(cfg, aws, iid, work)
+            wait_ssh(box, min(deadline, now() + dt.timedelta(minutes=10)))
+            # SSH answers before cloud-init has created the job user and its network limits.
+            ci = box.run('cloud-init status --wait --long 2>&1 | tail -5', capture=True, check=False)
+            if box.run('sudo nft list table inet burst', capture=True, check=False).returncode != 0:
+                raise RuntimeError('the job user\'s network limits are not in place on the instance; nothing ran. '
+                                   'cloud-init: ' + ci.stdout.decode(errors='replace').strip().replace('\n', ' | '))
+            say('SSH up; bootstrapping')
+            if cfg.get('bootstrap'):
+                box.run(cfg['bootstrap'])
+            with ledger.locked():
+                ledger.append({'event': 'ready', 'id': lid, 'at': ts(now()), 'results': kept_results(o.results)})
+            ready = True
+            say('bootstrap done; uploading')
         for local, dest, files in ups:
             upload(box, local, dest, files)
         say('upload done; starting the job (setup, then the command)')
@@ -1139,12 +1372,95 @@ def run_locked(cfg, o, ups, lock):
     finally:
         for s_ in STOP_SIGNALS:
             signal.signal(s_, signal.SIG_IGN)
-        if iid:
-            terminate_and_close(cfg, aws, ledger, [iid])
-            if lid:
-                record_timing(ledger, lid, o.est_minutes)
-        shutil.rmtree(work, ignore_errors=True)
+        if iid and ready and rc != 0 and keepable(aws, iid, deadline):
+            park(cfg, o, ledger, box, lid, iid, work, deadline)
+        else:
+            if iid:
+                terminate_and_close(cfg, aws, ledger, [iid])
+                if lid:
+                    record_timing(ledger, lid, o.est_minutes)
+            shutil.rmtree(work, ignore_errors=True)
     sys.exit(rc)
+
+
+def keepable(aws, iid, deadline):
+    """Whether a ready instance is worth keeping for a restart: EC2 shows it running, and its
+    deadline is more than REUSE_MARGIN away."""
+    try:
+        return deadline - now() > REUSE_MARGIN and aws.state_by_id(iid)[0] == 'running'
+    except RuntimeError:
+        return False
+
+
+def park(cfg, o, ledger, box, lid, iid, work, deadline):
+    """Keep a ready instance for a restart: its job stopped, its idle limit set on the instance, its
+    key pairs in kept/<lid>, and `parked` in the ledger. Without SSH the instance keeps whatever job
+    still runs, and the reaper ends it at the idle limit."""
+    at = now()
+    end = min(deadline, at + dt.timedelta(minutes=cfg['idleLimitMinutes']))
+    p = box.run(f'echo {int(end.timestamp())} | sudo tee {IDLE_FILE} >/dev/null && '
+                '{ sudo systemctl stop burst-job; sudo systemctl reset-failed burst-job; } 2>/dev/null; true',
+                capture=True, check=False)
+    if p.returncode != 0:
+        say(f'could not reach {iid} to stop the job and set its idle limit; the reaper ends it at that limit')
+    if work != kept_dir(cfg, lid):
+        os.makedirs(os.path.dirname(kept_dir(cfg, lid)), mode=0o700, exist_ok=True)
+        os.replace(work, kept_dir(cfg, lid))
+    with ledger.locked():
+        ledger.append({'event': 'parked', 'id': lid, 'at': ts(at)})
+    say(f'kept {iid} until {end:%H:%M}Z for a restart: the same --kind ({o.kind}), instance type and install '
+        f'commands at launch (dnf + bootstrap) reuse it. `{PROG} off` ends it now')
+
+
+def box_for(cfg, aws, iid, work):
+    """A Box for the instance that trusts only the host key its launch generated."""
+    host = aws.describe(iid)['PublicIpAddress']
+    with open(os.path.join(work, 'hostkey.pub')) as f:
+        pub = f.read()
+    kh = os.path.join(work, 'known_hosts')
+    with open(kh, 'w') as f:
+        f.write(f'{host} {" ".join(pub.split()[:2])}\n')
+    return Box(cfg, host, kh, os.path.join(work, 'login'))
+
+
+def kept_results(spec):
+    """The --results directory, relative to ~/job, that a restart's wipe keeps. None for none, for a
+    path that leaves ~/job, names it whole or lies in .burst (which stays anyway), and for one with a
+    character find's -path would read as a pattern."""
+    rpath = os.path.normpath(spec.split(':', 1)[0]) if spec else '.'
+    if (rpath in ('.', '..', '.burst') or rpath.startswith(('/', '../', '.burst/'))
+            or any(c in rpath for c in '*?[\\')):
+        return None
+    return rpath
+
+
+def wipe_script(job, keep=None):
+    """Empties ~/job in place, run as the job user, leaving .burst and keep, the --results directory
+    of the instance's last run to get past its wipe or bootstrap, with the directories above it. Each
+    directory is made writable first, so one the job made read-only or unreadable goes too. Neither
+    find nor rm follows a symlink, so keep is left only as a directory reached through none. Exits
+    non-zero when anything else is left."""
+    skip = r'\( -path ./.burst' + (f' -o -path {shlex.quote("./" + keep)} -type d' if keep else '') + r' \) -prune'
+    keeps = ' ! -path ./.burst ! -path "./.burst/*"' + (
+        f' ! -path {shlex.quote("./" + keep)} ! -path {shlex.quote("./" + keep + "/*")}' if keep else '')
+    return (f'cd {job} && find . -mindepth 1 -path ./.burst -prune -o -type d -exec chmod u+rwx {{}} \\; && '
+            f'find . -mindepth 1 {skip} -o ! -type d -exec rm -f -- {{}} + && '
+            f'find . -mindepth 1 -depth -type d{keeps} -empty -delete && '
+            f'[ -z "$(find . -mindepth 1 {skip} -o ! -type d -print)" ]')
+
+
+def reclaim(box, keep=None):
+    """Ready a kept instance for this run: no idle limit, no job left running, no earlier exit record,
+    and ~/job empty but .burst, where the last log stays as .burst/log.prev, and keep, the --results
+    directory of the instance's last run to get past its wipe or bootstrap. A wipe that fails raises,
+    so the instance is ended, not kept again; its error is on stderr."""
+    box.run(f'sudo rm -f {IDLE_FILE}')
+    box.run('{ sudo systemctl stop burst-job; sudo systemctl reset-failed burst-job; } 2>/dev/null; true')
+    box.run(box.as_job(f'cd {box.job} && rm -f .burst/exit .burst/exit.tmp && '
+                       '{ [ ! -f .burst/log ] || mv .burst/log .burst/log.prev; }'))
+    if box.run(box.as_job(wipe_script(box.job, keep)), check=False).returncode != 0:
+        raise RuntimeError('clearing ~/job on the kept instance failed, with the error above; it is ended '
+                           'rather than kept, and a restart launches a new one')
 
 
 def small_task_check(cfg, entries, est_minutes, setup_minutes, dry):
@@ -1226,12 +1542,13 @@ def fetch_results(cfg, ledger, box, lid, spec, iid):
     gb = results_size_gb(box, rpath)
     with ledger.locked():
         e = ledger.entries()[lid]
-        if gb > e['resultsAllowanceGb']:
-            extra = (gb - e['resultsAllowanceGb']) * cfg['egressPerGb']
+        before = e.get('egressGb', 0.0)      # results earlier runs on this instance downloaded
+        extra = (max(e['resultsAllowanceGb'], before + gb) - max(e['resultsAllowanceGb'], before)) * cfg['egressPerGb']
+        if extra > 0:
             spent = spend(cfg, ledger.entries(), now())
             if spent + extra > cfg['capPer24h']:
-                say(f'results are {gb:.2f} GB, over the {e["resultsAllowanceGb"]} GB allowance, and the '
-                    f'${extra:.2f} more would pass the cap: not downloaded')
+                say(f'results are {gb:.2f} GB, past the {e["resultsAllowanceGb"]} GB allowance with {before:.2f} GB '
+                    f'downloaded before, and the ${extra:.2f} more would pass the cap: not downloaded')
                 return
         ledger.append({'event': 'egress', 'id': lid, 'gb': round(gb, 4)})
     say(f'downloading {gb:.4f} GB')
@@ -1301,10 +1618,15 @@ def dry_run(cfg, aws, net, entry, cost, mode, approved):
         priv, pub = keypair(d, 'hostkey')
         args = run_instances_args(cfg, entry, net['subnets'][entry['zone']], net['sg']['GroupId'],
                                   user_data(cfg, parse_time(entry['deadline']), priv, pub, keypair(d, 'login')[1]))
+    role = cfg['schedulerRole'].rsplit('/', 1)[-1]
     ok = report([(f'authorize-security-group-ingress{tag}',
                   aws.call('ec2', 'authorize-security-group-ingress', '--group-id', net['sg']['GroupId'],
                            '--protocol', 'tcp', '--port', '22', '--cidr', f'{my_ip()}/32', dry=True)),
-                 (f'run-instances{tag}', aws.call(*args, dry=True))])
+                 (f'run-instances{tag}', aws.call(*args, dry=True)),
+                 (f'iam get-role {role} (create-schedule has no DryRun; this checks the role it runs as exists)',
+                  aws.call('iam', 'get-role', '--role-name', role)),
+                 (f'scheduler get-schedule-group {cfg["scheduleGroup"]} (the group the schedule goes in)',
+                  aws.call('scheduler', 'get-schedule-group', '--name', cfg['scheduleGroup']))])
     sys.exit(0 if ok and allowed else 1)
 
 
@@ -1732,7 +2054,8 @@ def off_pending(cfg):
 
 def mode_expiry(cfg, mode, entries):
     """When burst mode expires: idleExpiryHours after the later of its activation and the last run's
-    start or end. None while a run is open, since an open run is not idle."""
+    start or end. None while a run is open or an instance is kept for a restart, since either keeps
+    its ledger entry open."""
     last = parse_time(mode['at'])
     for e in entries.values():
         if not e.get('end') and not e.get('failed'):
@@ -1749,7 +2072,8 @@ def expired(cfg, mode, entries, at):
 def expiry_line(cfg, mode, entries, at):
     exp = mode_expiry(cfg, mode, entries)
     if exp is None:
-        return f'a run is open; it expires {cfg["idleExpiryHours"]:g} h after the last run ends'
+        return (f'a run is open or an instance is kept for a restart; it expires {cfg["idleExpiryHours"]:g} h '
+                'after the last one ends')
     if at >= exp:
         return f'EXPIRED at {exp:%Y-%m-%d %H:%M}Z; the reaper\'s next pass turns it off'
     return f'expires {exp:%Y-%m-%d %H:%M}Z, {cfg["idleExpiryHours"]:g} h after the last activation or run'
@@ -1882,10 +2206,15 @@ def cmd_status(cfg, o):
     known = {e.get('instance') for e in entries.values()}
     extra, unknown = 0.0, 0
     ours = recorded_instances(entries) | (lost_launches(aws, entries) if signed_in else set())
+    open_ = {e['instance']: e for e in entries.values() if e.get('instance') and not e.get('end')}
     for i in aws.live_instances() if signed_in else []:
         untagged = i['deadline'] is None or i['maxPrice'] is None
         dl = 'WITHOUT COST TAGS' if untagged else f'deadline {i["deadline"]:%Y-%m-%d %H:%M}Z'
         mark = '' if i['instance'] in ours else '  (the ledger did not record launching it: burst leaves it running)'
+        idle = open_.get(i['instance']) and idle_end(cfg, open_[i['instance']])
+        if idle:
+            mark += (f'  ({idle_label(cfg, open_[i["instance"]])}; it ends by '
+                     f'{min(idle, i["deadline"] or idle):%H:%M}Z)')
         print(f'{i["instance"]}  {i["type"]}  {i["state"]}  {i["ip"] or "-"}  {dl}{mark}')
         if i['instance'] not in known:
             a = untracked_charge(cfg, i, at)
@@ -2034,7 +2363,7 @@ def reap(cfg, o):
     at = now()
     mode = burst_mode(cfg)
     if o.dry_run:
-        targets = reap_targets(ledger.entries(), aws.live_instances(), at, o.all)
+        targets = reap_targets(cfg, ledger.entries(), aws.live_instances(), at, o.all)
         ok = True
         if targets:
             ok = report([('terminate-instances ' + ' '.join(targets),
@@ -2048,7 +2377,7 @@ def reap(cfg, o):
         sys.exit(0 if ok else 1)
     with ledger.locked():
         reconcile(cfg, aws, ledger, at)
-        targets = reap_targets(ledger.entries(), aws.live_instances(), at, o.all)
+        targets = reap_targets(cfg, ledger.entries(), aws.live_instances(), at, o.all)
     ok = True
     if targets:
         ok = terminate_and_close(cfg, aws, ledger, targets)
@@ -2083,8 +2412,9 @@ def cmd_ledger(cfg, o):
         if not (o.all or counts_now(e, at)):
             continue
         job = f'job {e["jobSeconds"]} s exit {e["exit"]}' if e.get('jobSeconds') is not None else 'no job record'
+        state = 'closed ' + e['end'] if e.get('end') else idle_label(cfg, e) if idle_end(cfg, e) else 'open'
         print(f'{e["start"]}  {e.get("instance", "(unresolved launch)")}  {e["type"]}  max {e["maxPrice"]}/h  '
-              f'{"closed " + e["end"] if e.get("end") else "open"}  {job}  ${charge(cfg, e, at):.2f}  '
+              f'{state}  {job}  ${charge(cfg, e, at):.2f}  '
               f'kind {e.get("kind") or "-"}  cmd {json.dumps(e.get("cmd") or "-")}')
     print(f'${spend(cfg, entries, at):.2f} counts in the last 24 hours, of the ${cfg["capPer24h"]:.2f} cap')
 
@@ -2115,10 +2445,13 @@ def main():
         return
     ap = argparse.ArgumentParser(prog=PROG, description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='sub', required=True)
-    r = sub.add_parser('run', help='run one job on a new spot instance')
+    r = sub.add_parser('run', help='run one job on a spot instance, a new one or one kept after a failed or '
+                       'interrupted run of the same job (the same --kind, instance type and install commands at launch, '
+                       'dnf + bootstrap)')
     r.add_argument('--hours', type=float,
                    help='the hard lifetime from launch, at most maxHours (default: 2M + S + the median overhead, '
-                        'rounded up to whole hours)')
+                        'rounded up to whole hours). A restart reuses a kept instance only with H left before its '
+                        'deadline, or 2M + S minutes when --hours isn\'t given')
     r.add_argument('--est-minutes', type=float, required=True, metavar='M',
                    help='the job\'s expected wall time on the instance, setup excluded: a job under '
                         'smallTaskFactor x (the median overhead + S) is refused')
@@ -2126,7 +2459,10 @@ def main():
                    help='the expected time of --setup on the instance (default 0)')
     r.add_argument('--kind', required=True,
                    help='a label for this kind of job, such as "strizh bench sweep"; the ledger records it, so the '
-                        'next estimate can scale from the latest run of the same kind')
+                        'next estimate can scale from the latest run of the same kind. A restart with the same label, '
+                        'instance type and install commands at launch (dnf + bootstrap) reuses the instance kept '
+                        'after a failed or interrupted run of it, since that instance is that type and ran those '
+                        'commands. One nobody restarts ends after idleLimitMinutes')
     r.add_argument('--up', action='append', metavar='DIR[:DEST]',
                    help='upload the git-tracked files under DIR (never .git, never untracked files) to ~/job/DEST '
                         '(default: DIR\'s name); repeat for more directories')
@@ -2155,8 +2491,8 @@ def main():
     off.add_argument('--dry-run', action='store_true')
     sub.add_parser('status', help='live tagged instances and the spend counted in the last 24 hours (read-only)')
     rp = sub.add_parser('reap', help='terminate the instances the ledger recorded launching once past their deadline '
-                        '(with --all, every one of them), and run off once burst mode has expired or while an off '
-                        'is unfinished')
+                        'or idle limit (with --all, every one of them), and run off once burst mode has expired or '
+                        'while an off is unfinished')
     rp.add_argument('--all', action='store_true')
     rp.add_argument('--dry-run', action='store_true')
     pp = sub.add_parser('prices', help='current spot prices per vCPU for the candidate types')

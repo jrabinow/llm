@@ -1,5 +1,5 @@
 {
-  "_about": "Settings for frontier-burst, frontier-vpc-setup and frontier-vpc-teardown (all burst.py). frontier-vpc-setup creates the network that vpcCidr and subnets describe, plus a security group named after tags.purpose, all tagged with tags and a nonce, and records each id in <stateDir>/network.json; frontier-vpc-teardown deletes only what that record names, each matching it exactly. Each instance installs nftables at first boot and then runs bootstrap, only after the user has approved those exact commands; one approval covers every run until either command changes. bootstrap installs uv into the job user's virtualenv, ~/.venv, which every job runs in.",
+  "_about": "Settings for frontier-burst, frontier-vpc-setup and frontier-vpc-teardown (all burst.py). frontier-vpc-setup creates the network that vpcCidr and subnets describe, plus a security group named after tags.purpose, all tagged with tags and a nonce, and records each id in <stateDir>/network.json; frontier-vpc-teardown deletes only what that record names, each matching it exactly. Each instance installs nftables at first boot and then runs bootstrap, only after the user has approved those exact commands; one approval covers every run until either command changes. bootstrap installs uv into the job user's virtualenv, ~/.venv, which every job runs in. An instance whose job fails or is interrupted waits idleLimitMinutes for a restart of the same job before it ends. At launch, run creates a one-time EventBridge Scheduler schedule in scheduleGroup that terminates the instance at its deadline, run as schedulerRole, which only that group's schedules may assume and which may terminate only instances carrying both tags.",
   "account": "430067032494",
   "profile": "experiments-legacy",
   "region": "us-west-2",
@@ -16,6 +16,9 @@
   "maxPriceFactor": 1.25,
   "maxHours": 12,
   "idleExpiryHours": 12,
+  "idleLimitMinutes": 30,
+  "schedulerRole": "arn:aws:iam::430067032494:role/frontier-burst-scheduler",
+  "scheduleGroup": "frontier-burst",
   "marginMinutes": 20,
   "ipv4PerHour": 0.005,
   "ebsGbMonth": 0.08,

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- frontier-burst reaper: every 15 minutes, runs `frontier-burst reap`, which terminates each
-     instance the ledger recorded launching that is past its deadline, has no deadline tag, or whose
-     ledger entry is closed. It never ends one the ledger didn't record launching. Once burst mode
-     has expired, or while an `off` is unfinished, reap runs `frontier-burst off`. A backstop that
-     runs whether or not any session does, but not while this Mac sleeps. Each pass needs live
-     credentials for the AWS profile in config.json; once that sign-in lapses, passes fail until the
-     user signs in again.
+     instance the ledger recorded launching that is past its deadline or its idle limit, has no
+     deadline tag, or whose ledger entry is closed. It never ends one the ledger didn't record
+     launching. Once burst mode has expired, or while an `off` is unfinished, reap runs
+     `frontier-burst off`. A backstop that runs whether or not any session does, but not while this
+     Mac sleeps. Each pass needs live credentials for the AWS profile in config.json; once that
+     sign-in lapses, passes fail until the user signs in again.
      `frontier-burst on` installs it and `frontier-burst off` uninstalls it.
      Log: ~/Library/Logs/frontier-burst/reaper.log -->
 <plist version="1.0">
