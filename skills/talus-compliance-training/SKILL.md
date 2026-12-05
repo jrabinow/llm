@@ -7,8 +7,7 @@ description: >
   Skillsoft Percipio compliance shorts. Trigger this whenever the user wants to
   complete, resume, speed-run, or answer the knowledge checks in an assigned
   training program, a "Compliance Refresher", a SCORM module, or a Percipio
-  course, even if they don't name the player. It carries the hard-won tricks for
-  clearing these courses fast and quietly, not a click-by-click runbook.
+  course, even if they don't name the player.
 ---
 
 # Speed-running Talus compliance training
