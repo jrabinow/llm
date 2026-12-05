@@ -1,68 +1,34 @@
 ---
 name: codebase-onboarding
-description: Analyze an unfamiliar codebase and generate a structured onboarding guide with architecture map, key entry points, conventions, and a starter CLAUDE.md or AGENTS.md, or improves the existing one if something already exists. Use when joining a new project or setting up Claude Code for the first time in a repo.
+description: Analyze an unfamiliar codebase and generate a structured onboarding guide with architecture map, key entry points, conventions, and a starter CLAUDE.md or AGENTS.md, or improve the existing one if something already exists. Use when joining a new project or setting up Claude Code for the first time in a repo.
 metadata:
   origin: ECC
 ---
 
 # Codebase Onboarding
 
-Systematically analyze an unfamiliar codebase and produce a structured onboarding guide. Designed for developers joining a new project or setting up Claude Code in an existing repo for the first time.
-
-## When to Use
-
-- First time opening a project with Claude Code
-- Joining a new team or repository
-- User asks "help me understand this codebase"
-- User asks to generate a CLAUDE.md or AGENTS.md for a project
-- User says "onboard me" or "walk me through this repo"
-
 ## How It Works
 
 ### Phase 1: Reconnaissance
 
-Gather raw signals about the project without reading every file. Run these checks in parallel:
+Gather raw signals about the project without reading every file. Answer these in parallel:
 
-```
-1. Package manifest detection
-   → package.json, go.mod, Cargo.toml, pyproject.toml, pom.xml, build.gradle,
-     Gemfile, composer.json, mix.exs, pubspec.yaml
-
-2. Framework fingerprinting
-   → next.config.*, nuxt.config.*, angular.json, vite.config.*,
-     django settings, flask app factory, fastapi main, rails config
-
-3. Entry point identification
-   → main.*, index.*, app.*, server.*, cmd/, src/main/
-
-4. Directory structure snapshot
-   → Top 2 levels of the directory tree, ignoring node_modules, vendor,
-     .git, dist, build, __pycache__, .next
-
-5. Config and tooling detection
-   → .eslintrc*, .prettierrc*, tsconfig.json, Makefile, Dockerfile,
-     docker-compose*, .github/workflows/, .env.example, CI configs
-
-6. Test structure detection
-   → tests/, test/, __tests__/, *_test.go, *.spec.ts, *.test.js,
-     pytest.ini, jest.config.*, vitest.config.*
-```
+1. Which manifests declare its languages and dependencies?
+2. Which frameworks does it run on?
+3. What are its entry points?
+4. What are the top two levels of the repository tree, leaving out dependencies and build output?
+5. Which tooling and CI does it configure?
+6. Where do its tests live, and what runs them?
 
 ### Phase 2: Architecture Mapping
 
 From the reconnaissance data, identify:
 
 **Tech Stack**
-- Language(s)
-- Framework(s) and major libraries
-- Database(s) and ORMs
-- Build tools and bundlers
-- CI/CD platform
+What the project is built with, down to the libraries that shape how its code is written.
 
 **Architecture Pattern**
-- Monolith, monorepo, microservices, or serverless
-- Frontend/backend split or full-stack
-- API style: REST, GraphQL, gRPC, tRPC
+How the system is split into parts, and how those parts talk to each other.
 
 **Key Directories**
 Map the top-level directories to their purpose:
@@ -89,15 +55,10 @@ Trace one request from entry to response:
 Identify patterns the codebase already follows:
 
 **Naming Conventions**
-- File naming: kebab-case, camelCase, PascalCase, snake_case
-- Component/class naming patterns
-- Test file naming: `*.test.ts`, `*.spec.ts`, `*_test.go`
+How files, symbols and tests are named.
 
 **Code Patterns**
-- Error handling style: try/catch, Result types, error codes
-- Dependency injection or direct imports
-- State management approach
-- Async patterns: callbacks, promises, async/await, channels
+The patterns a new change must follow to match the code around it.
 
 **Git Conventions**
 - Branch naming from recent branches
@@ -107,7 +68,7 @@ Identify patterns the codebase already follows:
 
 ### Phase 4: Generate Onboarding Artifacts
 
-Produce two outputs:
+Produce two outputs. Print the onboarding guide to the conversation. Write a new Output 2 to the project root, where agent sessions load it. Update an existing one where it is. When the user asks only for an AGENTS.md or CLAUDE.md, skip the guide.
 
 #### Output 1: Onboarding Guide
 
@@ -204,10 +165,7 @@ Generate or update a project-specific AGENTS.md based on detected conventions. I
 ## Best Practices
 
 1. **Don't read everything** — reconnaissance should use Glob and Grep, not Read on every file. Read selectively only for ambiguous signals.
-2. **Verify, don't guess** — if a framework is detected from config but the actual code uses something different, trust the code.
-3. **Respect existing AGENTS.md/CLAUDE.md** — if one already exists, enhance it rather than replacing it. Call out what's new vs existing.
-4. **Stay concise** — the onboarding guide should be scannable in 2 minutes. Details belong in the code, not the guide.
-5. **Flag unknowns** — if a convention can't be confidently detected, say so rather than guessing. "Could not determine test runner" is better than a wrong answer.
+2. **Stay concise** — the onboarding guide should be scannable in 2 minutes. Details belong in the code, not the guide.
 
 ## Anti-Patterns to Avoid
 
@@ -216,20 +174,3 @@ Generate or update a project-specific AGENTS.md based on detected conventions. I
 - Describing obvious directory names — `src/` doesn't need an explanation
 - Copying the README — the onboarding guide adds structural insight the README lacks
 - Recording version numbers — they live in the manifest (`package.json`, `build.gradle`, `go.mod`, …), which is the source of truth; a transcribed version silently goes stale. Name the technology, not its version (see `methodology/encode-intent.md`).
-
-## Examples
-
-### Example 1: First time in a new repo
-**User**: "Onboard me to this codebase"
-**Action**: Run full 4-phase workflow → produce Onboarding Guide + Starter AGENTS.md
-**Output**: Onboarding Guide printed directly to the conversation, plus a `AGENTS.md` written to the project root
-
-### Example 2: Generate AGENTS.md for existing project
-**User**: "Generate a AGENTS.md for this project"
-**Action**: Run Phases 1-3, skip Onboarding Guide, produce only AGENTS.md
-**Output**: Project-specific `AGENTS.md` with detected conventions
-
-### Example 3: Enhance existing AGENTS.md or CLAUDE.md
-**User**: "Update the AGENTS.md with current project conventions"
-**Action**: Read existing md file, run Phases 1-3, merge new findings
-**Output**: Updated with additions clearly marked
