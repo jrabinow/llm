@@ -4,17 +4,16 @@ argument-hint: [rule/skill/command/agent name — omit to derive from session ev
 ---
 
 Repair the instruction artifacts this session showed to be failing. Propose, and file each repair
-the user approves as a change. This command is one of those artifacts.
+the user approves as a change.
 
 ## What is in scope
 
 With an argument, tune that artifact: the argument asserts relevance and nothing more. Evidence
-still decides what to propose, and both sources below are still read. A diagnosis passed as the
+still decides what to propose, and both A and B below are still read. A diagnosis passed as the
 argument is a hypothesis for them to test.
 
 Without one, an artifact is in scope only when session evidence implicates it — and since every rule
-loads every session, being loaded is not evidence. Two independent sources, either removable without
-touching the other:
+loads every session, being loaded is not evidence.
 
 **A. Corrections.** Read `~/.claude/tune/notes.jsonl` in full, every note and every field
 untruncated: a note written at the moment of surprise beats any reconstruction, and a pattern spread
@@ -46,9 +45,7 @@ artifact you can edit.
 2. Write the **steel-man**: the strongest version of what the artifact is trying to say, derived
    from its intent rather than by patching its text. Expect it shorter and sharper. Keep the
    original's wording wherever it carries the point; repair by adding or cutting, not by rephrasing
-   what works. Sort what the evidence shows into guidance about how to work and facts about a
-   project or a person. Only the guidance reaches an artifact. Name the facts as fully: they are
-   what the repair leaves out, and each fact goes to memory.
+   what works.
 3. Send the steel-man to the `steelman-critic` subagent in place, inside the whole artifact it
    lands in, and ask for it to be judged both alone and as part of that whole: a passage that reads
    well in isolation can still outweigh everything around it. Withhold anything that would identify
@@ -104,8 +101,7 @@ revised where those findings bear on it.
 
 File each approved proposal as a change, in the message that step 1 of "A yak in our own tooling"
 in `rules/methodology/yak-shaving.md` gives. Its request names the target artifact and the
-operation, with the session evidence behind it. It quotes the approved proposal and the user's
-approval verbatim. Write an approved fact for one project's memory to that memory yourself.
+operation, with the session evidence behind it.
 
 When there is nothing to propose and nothing to report, emit exactly:
 
