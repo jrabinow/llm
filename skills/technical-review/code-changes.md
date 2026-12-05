@@ -38,18 +38,7 @@ On top of whatever the repo documents, the Standards axis always carries the **s
 - **The repo overrides.** A documented repo standard always wins; where it endorses something the baseline would flag, suppress the smell.
 - **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation — and, like any standard here, skip anything tooling already enforces.
 
-Each smell reads *what it is* → *how to fix*; match it against the diff:
-
-- **Mysterious Name** — a function, variable, or type whose name doesn't reveal what it does or holds. → rename it; if no honest name comes, the design's murky.
-- **Duplicated Code** — the same logic shape appears in more than one hunk or file in the change. → extract the shared shape, call it from both.
-- **Feature Envy** — a method that reaches into another object's data more than its own. → move the method onto the data it envies.
-- **Data Clumps** — the same few fields or params keep travelling together (a type wanting to be born). → bundle them into one type, pass that.
-- **Primitive Obsession** — a primitive or string standing in for a domain concept that deserves its own type. → give the concept its own small type.
-- **Repeated Switches** — the same `switch`/`if`-cascade on the same type recurs across the change. → replace with polymorphism, or one map both sites share.
-- **Shotgun Surgery** — one logical change forces scattered edits across many files in the diff. → gather what changes together into one module.
-- **Divergent Change** — one file or module is edited for several unrelated reasons. → split so each module changes for one reason.
-- **Message Chains** — long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method on the first object.
-- **Refused Bequest** — a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
+Match each smell against the diff: Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Message Chains and Refused Bequest.
 
 The Talus "Technical Standards" Confluence page (TEAM space, page 1144750088) overrides every source above. Fetch its current version at review time through the `talus-atlassian` skill. Several of its sections are a heading and a link, with the rule itself in the linked text, so every page it links is kept in `references/`, in full where it is short and as a summary where it is long. Each file's header names its source and the section that cites it.
 
@@ -79,56 +68,46 @@ Fallback checklist: logic and boundary conditions; error handling (swallowed, ov
 
 Send a single message with five `Agent` tool calls (four when the spec is missing). Use the slim `reviewer` subagent type for each. Where the session doesn't have that type ("Agent type not found"), use `general-purpose`. Start the UI/UX sub-agent as `general-purpose` when the work has a page to open: the `reviewer` type lacks the browser tools.
 
+End every brief below, before its word limit, with: "Work read-only, because other reviewers are reading this checkout at the same time. Read older code with `git show $(git merge-base <fixed-point> HEAD):<path>`."
+
 **Standards sub-agent prompt** — include:
 
 - The full diff command and commit list.
 - The list of standards-source files you found in step 3, **plus the prior-art standard and the smell baseline from step 3** pasted in full — the sub-agent has no other access to them.
 - The Technical Standards page text as fetched, and the path of the `references/` directory. The sub-agent reviews against the page and its sources, so a summary of your own stands in for neither. Leave out the page's _Simple technical solutions_ section: the Simplicity sub-agent carries it, and step 6 would put a finding both axes report to the user twice.
-- Additions of your own, such as corrections the user made earlier in the session, as further standards. They extend the brief; they never stand as examples of what prior art covers, because a list of examples becomes the edge of what gets checked.
-- The brief: "Report — per file/hunk where relevant — (a) every place the diff violates a documented standard or departs from prior art: cite the standard (file + the rule) or the comparable code; and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls — documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. The Rule of Simplicity and the Rule of Parsimony in `references/taoup-basics-of-unix-philosophy.md` belong to the Simplicity reviewer; apply the rest of that file. Work read-only, because other reviewers are reading this checkout at the same time. Read older code with `git show $(git merge-base <fixed-point> HEAD):<path>`. Under 400 words."
+- Additions of your own, such as corrections the user made earlier in the session. Add them as further standards, each stated as the rule it teaches.
+- The brief: "Report — per file/hunk where relevant — (a) every place the diff violates a documented standard or departs from prior art: cite the standard (file + the rule) or the comparable code; and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls — documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. The Rule of Simplicity and the Rule of Parsimony in `references/taoup-basics-of-unix-philosophy.md` belong to the Simplicity reviewer; apply the rest of that file. Under 400 words."
 
 **Spec sub-agent prompt** — include:
 
 - The diff command and commit list.
 - The path or fetched contents of the spec.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Work read-only, because other reviewers are reading this checkout at the same time. Read older code with `git show $(git merge-base <fixed-point> HEAD):<path>`. Under 400 words."
+- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
 **Correctness sub-agent prompt** — include:
 
 - The diff command and commit list.
 - Whether `ocr` is present. If it is, the exact `ocr delegate rule …` command to run; if not, the fallback checklist from step 4 pasted in full.
-- The brief: "Review only the changed (+) lines, reading surrounding code where needed to confirm a finding. Report each issue as **High** (clear bug, security hole, or data loss — give the fix) or **Medium** (plausible concern that needs a judgement call). Drop anything you aren't confident is real. Cite the checklist item for each finding, and state which checklist source you used. Work read-only, because other reviewers are reading this checkout at the same time. Read older code with `git show $(git merge-base <fixed-point> HEAD):<path>`. Under 400 words."
+- The brief: "Review only the changed (+) lines, reading surrounding code where needed to confirm a finding. Report each issue as **High** (clear bug, security hole, or data loss — give the fix) or **Medium** (plausible concern that needs a judgement call). Drop anything you aren't confident is real. Cite the checklist item for each finding, and state which checklist source you used. Under 400 words."
 
 **Simplicity sub-agent prompt** — include:
 
 - The diff command and commit list.
 - The path or fetched contents of the spec, when there is one.
 - The Technical Standards page's _Simple technical solutions_ section as fetched, and the path of `references/taoup-basics-of-unix-philosophy.md`.
-- The brief: "Pressure-test every component and every decision in the change. A component is each part the change adds or reshapes; a decision is each choice it makes between ways of doing something, such as what it depends on. The required result is what the spec asks for; with no spec, it is what the change does that its callers or users can observe. For each, ask whether a simpler approach reaches the same result: fewer parts, a library or platform behaviour that already exists, or nothing at all. Judge against the _Simple technical solutions_ section and its source. This axis also carries two Fowler smells: Speculative Generality (abstraction, parameters or hooks for needs the required result doesn't have) and Middle Man (a class or function that mostly delegates onward). An alternative counts only if it keeps every required result; one that drops a requirement is a trade-off. Behaviour no requirement asks for is scope creep, which the Spec axis reports; how code is written, where it sits, and code in the repo that already does the job are prior art, which the Standards axis reports. Report each component or decision that has a simpler alternative, with what it removes and what it would cost. For a library or platform behaviour, cite the `file:line` or documentation that shows it does the job. Report a trade-off, with what it drops, only when it removes much and drops little. Order them by what they remove, most first, and end with how many components and decisions you checked. Work read-only, because other reviewers are reading this checkout at the same time. Read older code with `git show $(git merge-base <fixed-point> HEAD):<path>`. Under 500 words."
+- The brief: "Pressure-test every component and every decision in the change. A component is each part the change adds or reshapes; a decision is each choice it makes between ways of doing something, such as what it depends on. The required result is what the spec asks for; with no spec, it is what the change does that its callers or users can observe. For each, ask whether a simpler approach reaches the same result: fewer parts, a library or platform behaviour that already exists, or nothing at all. Judge against the _Simple technical solutions_ section and its source. This axis also carries two Fowler smells: Speculative Generality (abstraction, parameters or hooks for needs the required result doesn't have) and Middle Man (a class or function that mostly delegates onward). An alternative counts only if it keeps every required result; one that drops a requirement is a trade-off. Behaviour no requirement asks for is scope creep, which the Spec axis reports; how code is written, where it sits, and code in the repo that already does the job are prior art, which the Standards axis reports. Report each component or decision that has a simpler alternative, with what it removes and what it would cost. For a library or platform behaviour, cite the `file:line` or documentation that shows it does the job. Report a trade-off, with what it drops, only when it removes much and drops little. Order them by what they remove, most first, and end with how many components and decisions you checked. Under 500 words."
 
 **UI/UX sub-agent prompt** — include:
 
 - The diff command and commit list.
 - The path or fetched contents of the spec, when there is one.
 - The path of `ui-ux.md`.
-- The brief: "Follow `ui-ux.md` over this diff, and report as it says. A requirement the spec asks for and the diff lacks is the Spec axis's to report; how the code is written is the Standards axis's. Work read-only, because other reviewers are reading this checkout at the same time. Read older code with `git show $(git merge-base <fixed-point> HEAD):<path>`. Under 500 words."
+- The brief: "Follow `ui-ux.md` over this diff, and report as it says. A requirement the spec asks for and the diff lacks is the Spec axis's to report; how the code is written is the Standards axis's. Under 500 words."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
 ### 6. Aggregate
 
-Present the reports under `## Standards`, `## Spec`, `## Correctness`, `## Simplicity`, and `## UI/UX` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings — the axes are deliberately separate (see _Why separate axes_).
+Present the reports under `## Standards`, `## Spec`, `## Correctness`, `## Simplicity`, and `## UI/UX` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings. A change can pass one axis and fail another, and a separate report keeps one axis from masking another.
 
-End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes — that's the reranking the separation exists to prevent.
-
-## Why separate axes
-
-A change can pass one axis and fail another:
-
-- Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.**
-- Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
-- Code that follows the conventions and the spec but dereferences a value that can be null → **Standards and Spec pass, Correctness fail.**
-- Correct, conventional code that does what the spec asks through an interface, a factory and their one implementation, where a single class gives the same result → **Standards, Spec and Correctness pass, Simplicity fail.**
-- Conventional, correct, simple code that adds the flag the spec asks for, where `--help` never mentions the flag → **the other four pass, UI/UX fail.**
-
-Reporting them separately stops one axis from masking the other.
+End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes.
