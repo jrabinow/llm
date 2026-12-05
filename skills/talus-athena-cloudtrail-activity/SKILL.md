@@ -1,34 +1,21 @@
 ---
 name: talus-athena-cloudtrail-activity
 description: >-
-  Query AWS CloudTrail history through Amazon Athena to reconstruct and attribute
-  account activity — who or what made a given API call, when, and from where. Use
-  whenever the user wants to trace an AWS action, change, deletion, or access back to
-  a principal, IP, access key, AWS service-linked role, or AWS-internal automation;
-  list what a principal / IP / access key did; build a timeline of everything that
-  touched or the full lifecycle (create → modify → delete) of a resource — IAM role
-  or policy, S3 bucket, secret, security group, DynamoDB table, KMS key, EC2 instance,
-  network interface / ENI, load balancer, and the like; or review root, anonymous, or
-  cross-account API activity. Also use to explain why something silently stopped,
-  disappeared, or was replaced — a log/metric pipeline going quiet, an ephemeral or
-  AWS-managed resource vanishing (e.g. an ENI or LB node the service rotated out) —
-  by finding the API call that did it and the actor behind it. Trigger it even when
-  the user doesn't mention CloudTrail or Athena but is clearly asking who/what/when
-  about AWS account activity — e.g. "who deleted X", "which principal or IP did this",
-  "what happened to this resource / why did it stop", "was this access key used and
-  what did it touch", "show everything that changed this resource". Prefer this over
-  `aws cloudtrail lookup-events`, which indexes only some resource types and silently
-  omits the rest. Not for creating trails, tailing live CloudWatch logs, or reviewing
-  Terraform/IaC.
+  Query CloudTrail through Athena to answer who, what or when about AWS account
+  activity. This skill traces an action or resource back to its calls and actors, or
+  a principal, IP or key to all its activity. That includes finding the API call
+  behind something that stopped or vanished. Use it even when the user names neither
+  CloudTrail nor Athena. Prefer it over `aws cloudtrail lookup-events`.
+  `lookup-events` sees one account and region per call and only the last 90 days,
+  and silently omits resource types it doesn't index. Not for creating trails,
+  tailing live CloudWatch logs, or reviewing Terraform/IaC.
 ---
 
 # Querying AWS CloudTrail account activity (Athena)
 
 CloudTrail records every AWS API call (who, what, when, from where) and delivers
 gzipped JSON to S3. Athena queries that S3 data in place with SQL — no standing
-infrastructure, pay per query. This skill turns a question about account activity
-into a correct, cheap Athena query, and captures the non-obvious gotchas that
-otherwise waste hours or produce **confidently wrong** answers.
+infrastructure, pay per query.
 
 ## The environment (taluspay defaults)
 
@@ -184,11 +171,6 @@ can post-process with `python3`/`jq` instead of eyeballing wide rows.
 
 ## When Athena is the wrong tool
 
-- **Sub-second interactive dashboards / full-text pivoting** → that's what a standing
-  OpenSearch/managed store buys; Athena is seconds-to-minutes.
-- **Broad/all-time queries feel slow** → CloudTrail's many tiny gzip files mean
-  per-file overhead dominates. If wide scans become routine, compact to Parquet
-  (scheduled CTAS) — single-digit-second queries, far less scanned.
-- **Confirming a resource's existence / current config or permissions** → use the
-  service API (`aws secretsmanager describe-secret`, `aws iam get-role`, `aws s3api …`)
-  directly; don't infer current state from historical log presence.
+To confirm a resource's existence or its current config or permissions, use the service
+API (`aws secretsmanager describe-secret`, `aws iam get-role`, `aws s3api …`) directly.
+Current state can't be inferred from historical log presence.
