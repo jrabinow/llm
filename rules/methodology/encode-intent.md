@@ -16,11 +16,9 @@ source changes, the copy is silently wrong and a reader acts on the stale value.
 
 - If the source of truth already holds it → **reference it, don't transcribe it.**
 - Write what the source *can't* hold: design, rationale, trade-offs, the why.
-
-Instances:
-- **Docs / wiki** — the design and reasoning; defer to the console/CLI for live IDs and addresses.
-- **Code comment** — the why the code can't show; a comment with no why to carry is deleted.
-- **Commit / PR** — why the change, not a restatement of the diff.
+  - **Docs / wiki** — the design and reasoning; defer to the console/CLI for live IDs and addresses.
+  - **Code comment** — the why the code can't show; a comment with no why to carry is deleted.
+  - **Commit / PR** — why the change, not a restatement of the diff.
 
 ---
 
@@ -148,19 +146,3 @@ theirs, somewhere declining is conspicuous and every later reader inherits it. T
 hardest on volunteers, who can least afford to refuse.
 
 The tell: I could not finish this, so I wrote down who might.
-
----
-
-## The test — any artifact, any medium
-
-1. Is this volatile state with an authoritative source? → reference it, don't copy it.
-2. Am I stating the durable *why* / the intended reality — or restating what's already shown?
-3. Am I asserting the truth, or inscribing the negation of something I just removed? →
-   assert; delete the ghost.
-4. Is this sentence about the *subject*, or about the *document*? → if it's about the
-   document, cut it.
-5. Am I defining the scope, or listing cases and hoping the edge is inferred? → state the rule.
-6. Am I still on this document's subject, or drifted into a neighbouring one? → give the neighbour
-   its own home.
-7. Is the artifact carrying a task that was mine? → finish it, or take it to whoever set it; the
-   artifact keeps the answer, not the request.
