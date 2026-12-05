@@ -52,6 +52,3 @@ description keeps the contract either way.
 
 Does any sentence name a caller, or say what a caller does, shows or sends? Rewrite it as the
 contract, or cut it and take the finding to the person you are working for.
-
-Pairs with [[encode-intent]] facets 1 and 5 (a caller's behaviour is external state, and a
-neighbouring subject) and with [[placement]], which decides where a caller's problem goes instead.
