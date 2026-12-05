@@ -2,9 +2,7 @@
 name: aws-vpn-debug
 description: >
   Use when debugging AWS Site-to-Site VPN connectivity failures — tunnel is Up
-  but traffic doesn't reach destination. Covers the four independent layers that
-  can each silently block traffic and the diagnostic sequence to isolate which one.
-  Work in progress: lessons from one incident, not exhaustive.
+  but traffic doesn't reach destination.
 ---
 
 # AWS VPN Connectivity Debugging
