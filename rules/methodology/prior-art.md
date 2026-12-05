@@ -19,12 +19,9 @@ two spellings exist, count both before choosing:
 
     grep -rl '<pattern>' --include=<glob> . | wc -l
 
-A single well-regarded example is the most misleading evidence available,
-because it arrives looking like the answer. The lead maintainer's own tree, the
-file you happen to have open, the first search hit — each is one data point
-wearing the authority of a rule. A personal tree is an excellent guide to what
-a thing should *do* and a poor guide to house style, because it follows its
-owner's conventions rather than this codebase's.
+A single example is the most misleading evidence available, because it
+arrives looking like the answer. The file you happen to have open, the first
+search hit — each is one data point wearing the authority of a rule.
 
 ---
 
@@ -90,17 +87,3 @@ Prior art is sometimes simply wrong, and then deviating is the right call —
 made deliberately, with the reason recorded where the next reader will meet it.
 For an official recommendation, the deviation also needs what this section
 sets out for one.
-
----
-
-## The test
-
-1. What do comparable units here already do for this job, where do they live, and
-   what happens if I write nothing at all?
-2. Did I count the spellings, or trust one example?
-3. What do the neighbours have that mine lacks?
-4. Am I stepping over an opt-out without knowing what put it there?
-5. Am I changing part of an official recommendation? Did I first look for the
-   source's answer to the collision? Has an official source or a live test
-   shown the part's reason doesn't apply, or the user taken the trade-off?
-6. Did I just delete the reason for a restriction I am leaving in place?
