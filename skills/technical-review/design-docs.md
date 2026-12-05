@@ -10,7 +10,7 @@ A design review checks the claims an ERD makes against their sources of truth an
 
 3. **Verify each load-bearing claim** against where the truth lives:
    - Code: read it and cite `file:line`. Delegate a wide sweep to a subagent, and spot-check its load-bearing answers before relying on them.
-   - Data: query a read replica. Sensitive values stay in the database. Compare them inside SQL and return only counts, ids and column names. Read the schema and key names before writing the comparison.
+   - Data: query a read replica. Read a store that holds protected data, such as a service database with customer tables, only after the user approves; [[data-governance]] says how to class one you haven't opened. A production credential you read to connect needs its own grant ([[production-authorization]]). Sensitive values stay in the database. Compare them inside SQL and return only counts, ids and column names. Read the schema and key names before writing the comparison.
    - Infrastructure: read-only control-plane calls.
 
    **Prove an absence with a positive control.** Before reporting that something is missing, show that the same search finds a known instance of it. A filter that matches the wrong line returns zero and proves nothing.
@@ -33,11 +33,10 @@ A design review checks the claims an ERD makes against their sources of truth an
 
 7. **Report to the user first**, ranked, in the session. The user decides which findings become comments.
 
-8. **Draft comments** for the findings the user picks, following the rules below. Show each draft verbatim with its anchor, and post only after the user approves. The `talus-atlassian` skill covers posting.
+8. **Draft comments** for the findings the user picks, following the rules below. The `talus-atlassian` skill covers posting.
 
 ## Comment rules
 
 - **Describe the problem: what the page says, what the code or data shows, and the consequence.** Stop there. The prescription belongs to the author, who knows constraints the reviewer can't see. A prescribed fix also turns the thread into a debate about the fix while the problem goes unexamined. A simplicity finding states the fact that shows a part carries more than the result needs, such as "`X` already does this (`file:line`)" or "no goal the page states needs `Y`"; for a trade-off, the goal it drops and that the page never weighs it.
 - One problem per comment, anchored to the exact page text it concerns. Refetch the page and count the anchor's occurrences before posting.
 - Carry the evidence in the comment, such as a `file:line` or a count from prod with its date, so the author can check it without asking.
-- Hand each draft to a reader with no context and ask which sentences to cut before the user sees it.
