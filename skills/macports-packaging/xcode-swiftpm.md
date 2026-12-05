@@ -54,10 +54,3 @@ command line (`xcode-1.0.tcl`), which overrides the project's value; the
 environment variable base sets does not. Without the PortGroup, pass the same
 argument yourself, or `reinplace` the `.pbxproj` value to
 `${macosx_deployment_target}`.
-
-## Compiling without root
-
-`TODO.md` records an untested way to compile an Xcode project as your own user
-inside a sandbox that keeps it out of the home directory. It exercises the
-project, not the port, so it never replaces `sudo port -vst install` as
-verification.
