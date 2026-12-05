@@ -95,10 +95,8 @@ gh pr list --repo macports/macports-ports --search <port> --state all
 curl -s 'https://trac.macports.org/search?q=<port>&ticket=on&noquickjump=1'
 ```
 
-Settle any question of how to write something — style or mechanism — by
-counting, not by copying the first Portfile you find. A fix copied from one port
-brings that port's diagnosis with it; count how the tree solves the problem
-before adopting it:
+From the root of the ports tree, count how other ports spell or solve what this
+edit chooses:
 
 ```bash
 grep -rl 'variant universal *{' --include=Portfile . | wc -l
@@ -110,12 +108,7 @@ Much of MacPorts is opt-out rather than opt-in, so a port can deviate from the
 standard by what it *disables*. `universal_variant` defaults to yes; a port
 carrying `universal_variant no` has explicitly declined a universal variant, and
 that line usually rests on a reason stated nearby — an arch restriction, a
-missing upstream build. Change the reason and the opt-out needs revisiting in
-the same edit: lifting `supported_archs` to include arm64 while leaving
-`universal_variant no` in place keeps a restriction nothing supports any more.
-
-Ask what comparable ports carry that this one does not. A missing variant is
-invisible when you are only reading the lines in front of you.
+missing upstream build.
 
 ## A port that fails to build
 
