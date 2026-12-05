@@ -8,11 +8,9 @@ user to ask.
 ## Handling the artifact
 
 The APK and everything decoded from it is untrusted. `$W` below is the job's
-temp directory (`$CLAUDE_JOB_DIR/tmp`, else a fresh `mktemp -d`). Decode into
-an empty directory there and keep your scripts outside it. Python that reads
-the artifact runs with `-I`. A trusted tool that imports its own sibling
-modules — blutter is one — runs from its own directory without `-I`, with the
-artifact passed in as a path argument.
+temp directory (`$CLAUDE_JOB_DIR/tmp`, else a fresh `mktemp -d`). A trusted
+tool that imports its own sibling modules — blutter is one — runs from its own
+directory without `-I`, with the artifact passed in as a path argument.
 
 ```sh
 shasum -a 256 app.apk

@@ -2,10 +2,6 @@
 
 **Starting rule: don't hypothesize before you have a backtrace.**
 
-The surface failure — a segfault, a bad-access, an abort — is not the bug.
-It is a symptom. The bug is the cause. Every step before the backtrace is
-isolation. Every step after it is evidence-gathering.
-
 ---
 
 ## Phase 1: Isolate before forming opinions
@@ -22,7 +18,10 @@ Strip the environment systematically. Each step eliminates a class of causes.
    (Linux) shows which libraries actually load and from where.
 
 If the crash survives all of these, it is structural, not environmental.
-**Don't form a hypothesis until you've run at least the first two.**
+Whatever stands out in the invocation, such as an odd filename, is then a lead
+to trace, not a presumed cause.
+Shell-escaping bugs produce "file not found" or argument errors, and format
+bugs produce decoder errors.
 
 ---
 
@@ -185,17 +184,6 @@ the first call crashes.
 **Fix:** Rebuild the binary against the current library. If the binary came from
 a package manager, upgrade or force-reinstall the package — don't patch the
 binary or the library in place.
-
----
-
-## Don't anchor on the obvious suspect
-
-Whatever is most visually striking in the invocation — an unusual filename, a
-suspicious flag, an unexpected input format — is usually not the cause of a
-structural crash. Shell-escaping bugs produce "file not found" or argument
-errors. Format bugs produce decoder errors. A segfault that survives config
-stripping and trivial input substitution is structural. Treat surface features
-as leads to rule out, not conclusions to reach for.
 
 ---
 
