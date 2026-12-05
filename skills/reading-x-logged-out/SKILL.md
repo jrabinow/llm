@@ -48,12 +48,9 @@ A search stops paging after about 120 results, even when more exist. To read fur
 
 ## Finding an instance that works
 
-Instances die, get suspended, or run out of accounts within days. Start from the hosts below; once they fail, or once their test date is more than a week old, go to the upstream lists.
+Instances die, get suspended, or run out of accounts within days. Find one from the sources below for each task.
 
-**Starting points, tested 2026-10-17:**
-- Quotes and search: `nitter.xitter.cc`, `shi.meowing.de`.
-- Posts, replies, timelines: `nitter.tiekoetter.com` (search off).
-- `twiiit.com/<path>` redirects to a random instance that answered its check.
+**Redirector:** `twiiit.com/<path>` redirects to a random instance that answered its check.
 
 **Candidate lists**, hostnames only, none health-checked:
 - LibRedirect, regenerated nightly from the next two: `https://raw.githubusercontent.com/libredirect/instances/main/data.json` (keys `nitter` and `shitter`, each with `clearnet`).
