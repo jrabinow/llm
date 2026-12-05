@@ -16,9 +16,6 @@ beside the line. Why a change happened is met by whoever reads history, so it
 lives in the commit. What a reviewer needs in order to decide is met once and
 then never again, so it lives in the review request and expires with it.
 
-Writing the same reasoning in all three is not thoroughness. It is three copies
-on three clocks.
-
 ## The test
 
 **If this changed, how many places would I have to edit?**
@@ -54,15 +51,3 @@ each rule is whole wherever it loads, and a new case is one edit in its own home
 
 A rule may name a tool, a skill or a related rule. It does so only when its reader knows what
 the rule asks without opening the one it names.
-
----
-
-## The test, in full
-
-1. Who meets this next, and through what?
-2. How long does that home live — the edit, the history, the decision?
-3. If it changed, how many places would I edit?
-4. Does something already own this concern?
-5. Am I fixing one copy, or all of them?
-6. Does a rule lean on a skill or a more specific rule, or list the cases that build on it?
-7. Does any chain of documents lean back on itself?
