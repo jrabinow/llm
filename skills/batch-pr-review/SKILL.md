@@ -40,4 +40,3 @@ made its case.
 
 Mechanical checks (diff structure, test plan presence, CI step ordering) should be
 handled by `~/.local/share/llm/bin/gh-pr-lint` before manual review begins.
-Human attention belongs on judgment calls, not structural validation.
