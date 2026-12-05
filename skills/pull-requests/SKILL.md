@@ -42,12 +42,10 @@ If `gh` refuses a reviewer, add the next author with `gh pr edit --add-reviewer 
 ## Test plans
 
 Before a PR is opened, and again before its final push, the full test suite has passed on the
-branch tip. Targeted runs of the touched test classes come first, because they are fast, but
-they cannot see a test the change breaks elsewhere, such as one that depends on what ran earlier
-in the same JVM.
+branch tip. Only the full suite sees a test the change breaks elsewhere, such as one that depends
+on what ran earlier in the same JVM.
 
-The PR's test plan is the command that runs the full suite, so the reviewer can repeat it. The
-targeted runs are how the author worked and stay out of the PR.
+The PR's test plan is the command that runs the full suite, so the reviewer can repeat it.
 
 A full local pass still differs from CI, which can split test classes across forks differently
 and lacks local services such as a database. CI's result decides whether the PR is ready.
@@ -86,15 +84,10 @@ what and in what order, goes.
 
 **Your route.** How you got to the change, as opposed to what the change is: the tests you ran
 first, the proof that the tests fail without the fix, how the bug was found, the review rounds.
-Having just done the work makes the method feel like substance, and the reviewer needs none of it
-to decide.
 
 **Other subjects.** Anything the reviewer has to learn before they can follow this change, such as
 another PR, merge order or a client's behaviour, makes them review two things. If approving
 genuinely depends on one of them, raise it with the person you are working for instead.
-
-**A fact because it is true.** Verification makes a sentence correct; the cut test decides whether
-it belongs ([[communicating-effectively]]).
 
 ### Example
 
@@ -117,5 +110,3 @@ No bank account has been added for another user on prod since 2024-06-18.
 **Test plan**
 ./gradlew verGJF test
 ```
-
-The PR descriptions section pairs with [[encode-intent]] facets 2 and 5.
