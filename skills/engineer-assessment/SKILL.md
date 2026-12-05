@@ -22,7 +22,7 @@ The assessment (the bar, the ratings, the patterns) is about a person, so it sta
 
      Give the reason as what finding it takes: which sources it crosses, for example the artifact itself, the code it names, another repo, live config or prod data, and whether steps must be chained.
    - **Danger:** the harm if it ships, and who bears it (users, money, data, the company). Grade it high, medium or low by how bad the harm is and how hard it is to undo.
-   - **Blast radius:** how much it touches, from counts on a read replica: users, rows, transactions. Say whether it's live today or latent, and whether the engineer's work introduces it or leaves an existing one open. When nothing can be counted yet, write "unmeasured", say why, and label any estimate as inferred.
+   - **Blast radius:** counts of the users, rows or transactions it touches. Say whether it's live today or latent, and whether the engineer's work introduces it or leaves an existing one open. When nothing can be counted yet, write "unmeasured", say why, and label any estimate as inferred.
 
 4. **Find the patterns.** The misses are the findings rated *should find* or *partly*. Group them by what it took to find them, and name each group's cause as the place the engineer stops, for example "doesn't look outside the service's own codebase". Then test each pattern:
    - The catches must not contradict it.
@@ -42,4 +42,4 @@ The assessment (the bar, the ratings, the patterns) is about a person, so it sta
 
 ## Feedback to the engineer
 
-The user decides what reaches the engineer. When they want the engineer to find the problems themselves, the feedback names where the remaining problems sit and what finds them, and leaves out the findings. Ask the user whether they've raised the pattern with the engineer before; if they have, end with the question of why it's still happening. It goes to the artifact under review as a general comment. Show it verbatim and post only after the user approves.
+The user decides what reaches the engineer. When they want the engineer to find the problems themselves, the feedback names where the remaining problems sit and what finds them, and leaves out the findings. Ask the user whether they've raised the pattern with the engineer before; if they have, end with the question of why it's still happening. It goes to the artifact under review as a general comment.
