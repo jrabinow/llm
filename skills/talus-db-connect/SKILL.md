@@ -16,19 +16,19 @@ Two things this skill helps with:
    (second half).
 
 Environment (verified): **account `257498453293`**, region **`us-west-2`**. Databases
-are Postgres on RDS, **private** (not publicly accessible), inside `vpc-054674fa3c1e61f43`
-— reachable only over the corp VPC/VPN.
+are Postgres on RDS, **private** (not publicly accessible), and reachable only over the corp
+VPC/VPN.
+
+Prod runs in this account too, which makes the whole account production under
+[[production-authorization]].
 
 ## Safety
 
 - **Use `staging`.** Do **not** use `prod`, and **don't treat `sandbox` as safe** — here
   sandbox is externally exposed too. Default to staging unless told otherwise.
-- **Read-only by default.** These are live payment databases — no writes/DDL/migrations
-  unless explicitly authorized.
-- **Never print or persist secret values.** Fetch into a subshell/variable; don't `echo`,
-  log, or commit them.
-- **Ask before changing a live instance.** Reading config/metadata read-only is fine;
-  restarts, writes, or anything mutating needs a heads-up.
+- **Read-only by default.** These are live payment databases. A write, DDL or migration
+  needs a grant requested as [[production-authorization]] sets out, or the user naming that
+  exact change.
 
 ## Nothing here is universal — verify per service
 
@@ -41,6 +41,9 @@ over assuming.
 ---
 
 # 1. Connect to a database
+
+These databases are kept for customer payment data. A query that reads their data goes to the
+user first, with its purpose and where the rows will go ([[data-governance]]).
 
 ## Fastest: pg_service (psql)
 
@@ -72,7 +75,9 @@ aws rds describe-db-instances --region us-west-2 \
 # Observed naming: <service>-<env>  (verify)
 ```
 
-Discover and fetch the credential (value never printed), then connect:
+Discover the secret, then fetch it and connect. `get-secret-value` is a credential read in a
+production account. Run it only under a grant, requested as [[production-authorization]] sets
+out. The snippet keeps the value out of the output:
 ```bash
 aws secretsmanager list-secrets --region us-west-2 \
   --query "SecretList[?starts_with(Name, 'staging/<service>/')].Name" --output json
@@ -118,9 +123,10 @@ Two steps: locate where the service runs, then read how its credentials are wire
    `docker pull` → `docker-compose up -d`). The `.env` is hand-maintained — no automated
    Secrets Manager fetch at deploy.
 
-## Read on-box config read-only (ask first)
+## Read on-box config (needs both grants)
 
-Redact values you don't need:
+`ssm send-command` runs code on the host, and reading `.env` there is a credential read. Request
+both grants as [[production-authorization]] sets out. Redact values you don't need:
 ```bash
 aws ssm send-command --region us-west-2 --instance-ids <id> \
   --document-name AWS-RunShellScript \
