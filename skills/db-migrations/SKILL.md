@@ -1,3 +1,8 @@
+---
+name: db-migrations
+description: Database migrations. Use when writing or reviewing a schema migration, a data migration or a backfill. Also use when changing or reviewing a model or schema file a migration is generated from. Also use when planning or carrying out a deploy that carries a migration, or the rollback of such a deploy.
+---
+
 # Database migrations expand before a deploy and contract after it
 
 Every migration that ships with a release works for both the old and the new version of the
