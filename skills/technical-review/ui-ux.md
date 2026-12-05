@@ -2,8 +2,6 @@
 
 The UI/UX axis judges what a person meets when they use the work. That is what it shows on a screen, and what it accepts and prints at a command line. It judges from the seat of someone unfamiliar with the tool and its setup, who knows only what the work shows them. Its question is how easy the right action is for them, and how easy and costly a wrong one is. The guidelines it judges with are in [`references/ui-ux-guidelines.md`](references/ui-ux-guidelines.md).
 
-The work is a code change, a design document, or surfaces the user names to review as they stand.
-
 ## When it applies
 
 The axis applies when the work changes something a person meets while using it: what it shows, what it accepts, or what it says back. For a change, ask of each hunk whether its effect reaches a person. A changed label, flag, prompt, help text, error message or page layout does. So does a change to data that a page or a terminal then shows. The work's setup and docs are surfaces too. Surfaces named to review as they stand always qualify.
