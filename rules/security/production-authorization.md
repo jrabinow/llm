@@ -70,12 +70,10 @@ correction for stalling included. Answer the hurry by bringing the request at on
 ready. Your own check that the change breaks nothing goes in the **why**, and the user still
 answers.
 
-Judge a call by what it changes, whatever the API is named. Two changes that are easy to miss:
-
-- Accepting an AWS Marketplace agreement, which is a contract. Invoking a Marketplace model
-  through `bedrock-runtime` creates one when the account has none for that model. Treat the
-  invocation as a change until you have seen the agreement exists.
-- Writing to a secret store, such as Secrets Manager's `create-secret` or `put-secret-value`.
+Judge a call by what it changes, whatever the API is named. An AWS Marketplace agreement is a
+contract, and accepting one is easy to miss. Invoking a Marketplace model through
+`bedrock-runtime` creates one when the account has none for that model. Treat the invocation as
+a change until you have seen the agreement exists.
 
 ## Recognizing a production target
 
