@@ -15,7 +15,13 @@ Partition projection means partitions are computed from config — no crawler, n
 **excludes `CloudTrail-Digest/` and `CloudTrail-Insight/`** objects (those are not
 event logs and would otherwise cause "no records" read errors). `region` enum is
 the 17 commercial regions; extend if you add govcloud/opt-in regions. `timestamp`
-range starts at the trail's first delivery month.
+range starts at the trail's first delivery month. Before you run the DDL, set
+`projection.account_id.values` to the bucket's account prefixes, which this prints
+comma-separated:
+
+```sh
+aws s3 ls s3://aws-cloudtrail-orgtrail-auditing/AWSLogs/o-myg4gwms6g/ | awk '{print $2}' | tr -d / | paste -sd, -
+```
 
 ```sql
 CREATE EXTERNAL TABLE IF NOT EXISTS security_audit.orgtrail_events (
@@ -55,7 +61,7 @@ LOCATION 's3://aws-cloudtrail-orgtrail-auditing/AWSLogs/o-myg4gwms6g/'
 TBLPROPERTIES (
   'projection.enabled'='true',
   'projection.account_id.type'='enum',
-  'projection.account_id.values'='032910104816,104172960781,175653771263,257498453293,430067032494',
+  'projection.account_id.values'='<account prefixes from the command above>',
   'projection.region.type'='enum',
   'projection.region.values'='ap-northeast-1,ap-northeast-2,ap-northeast-3,ap-south-1,ap-southeast-1,ap-southeast-2,ca-central-1,eu-central-1,eu-north-1,eu-west-1,eu-west-2,eu-west-3,sa-east-1,us-east-1,us-east-2,us-west-1,us-west-2',
   'projection.timestamp.type'='date',
@@ -79,13 +85,8 @@ The `CloudTrailInputFormat` unwraps the `{"Records":[…]}` gzip files into rows
 | `region` | AWS region | e.g. `us-west-2` |
 | `"timestamp"` | S3 **delivery** date (≈ event date, with lag) | `yyyy/MM/dd`, quoted (reserved word) |
 
-Always bound **`"timestamp"`** (the cost lever). Deliberately leave `account_id`
-and `region` **unfiltered** by default — all real activity is one account +
-`us-west-2`, so an unexpected account/region is an anomaly worth surfacing, and the
-extra scan is cheap (see SKILL.md, "bound the date, leave account/region open").
-Note `"timestamp"` is delivery-based — see the freshness / midnight-boundary
-caveats in SKILL.md. For exact event time use the `eventtime` column (ISO8601
-string, e.g. `2026-06-29T22:51:47Z`).
+For exact event time use the `eventtime` column (ISO8601 string, e.g.
+`2026-06-29T22:51:47Z`).
 
 <a name="columns"></a>
 ## Frequently used columns

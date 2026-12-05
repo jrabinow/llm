@@ -9,9 +9,6 @@
 # Run it when athena-query.sh refuses a query for missing accounts. Idempotent: with nothing
 # missing it changes nothing. It only adds accounts. One that left the org stays listed, because
 # its history is still in the bucket.
-#
-# Also rewrites the account list in references/schema-and-ddl.md, so the DDL there recreates the
-# live table.
 
 set -euo pipefail
 
@@ -19,7 +16,6 @@ REGION="${ATHENA_REGION:-us-west-2}"
 DB=security_audit
 TABLE=orgtrail_events
 BUCKET_PREFIX=s3://aws-cloudtrail-orgtrail-auditing/AWSLogs/o-myg4gwms6g/
-DDL="$(cd "$(dirname "$0")/.." && pwd)/references/schema-and-ddl.md"
 
 log() { printf '[sync-accounts] %s\n' "$*" >&2; }
 
@@ -59,9 +55,3 @@ GOT="$(aws glue get-table --region "$REGION" --database-name "$DB" --name "$TABL
        --query 'Table.Parameters."projection.account_id.values"' --output text)"
 [[ "$GOT" == "$NEW" ]] || { echo "FATAL: table lists '$GOT' after update, expected '$NEW'" >&2; exit 1; }
 log "table now lists: $GOT (previous definition saved in $BACKUP)"
-
-# Through a temp file: GNU and BSD sed disagree on the syntax of -i.
-sed -E "s/('projection\.account_id\.values'=')[^']*'/\1$NEW'/" "$DDL" > "$DDL.tmp" && mv "$DDL.tmp" "$DDL"
-grep -q "'projection.account_id.values'='$NEW'" "$DDL" \
-  || { echo "FATAL: could not update the account list in $DDL" >&2; exit 1; }
-log "updated $DDL"
