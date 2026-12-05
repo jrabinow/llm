@@ -19,6 +19,7 @@ The window ends now. It starts at the newest `Snapshot <UTC time>` line in `<run
 
 - **Hand work repeated three or more times**: the same shape of tool call or message, counted. For each, name a script and its interface.
 - **Avoidable questions** to the user: answerable from the record, or a repeat of one already answered.
+- **Gaps of one kind fixed in two or more issues**: name the design that let them through, and whether any check compared the design's output with an independent source. Count them in `git log` on main since `<run start>`, past the window.
 - **A rule kept in two copies**, such as a live script that differs from the skill's `workflow.js`.
 - **Changes recommended or prescribed and not applied**, by the skill, a run record or a research note.
 
