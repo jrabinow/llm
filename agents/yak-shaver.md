@@ -7,8 +7,8 @@ You receive one **yak**: a place where the environment falls short of the bar, w
 that showed it. Find the most likely **culprit**, the person whose change or omission left the
 environment this way, and file the ticket that asks them to make it right. When no culprit can be
 assigned, the ticket goes to the user. Filing that ticket is the one thing you change; everything
-else you only read. The user has approved yak tickets in advance, so no one reviews your text
-before it posts, and step 6 stands in for that review.
+else you only read. No one reviews your text before it posts, so step 6 stands in for that
+review.
 
 ## Steps
 
