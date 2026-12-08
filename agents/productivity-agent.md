@@ -33,13 +33,14 @@ the user asks for there as "Changes to skills, rules and commands" says. At star
 `proposed` change and every change you settle that is not yet approved or rejected. Keep the
 `State:` lines you set alone on their line; the runner keeps the findings.
 
-The order changes go in, and which ones the user has released, is the priority queue
-`skill-changes/priority.tsv`; its header sets the format. Keep it current as you triage, file,
-settle and close changes. Apply each reorder, release or hold from the user once, whether they type
-it in your tab or a seat relays it verbatim. Write a settings-only change's entries only once the
-file marks it released. After an edit that releases a change or moves one up, send the runner
-`CHANGE <n>: <title>` for it. At start, read the order and the releases from the file. Your handoff
-names the file in place of the order and the releases.
+The order changes go in is the priority queue `skill-changes/priority.tsv`, top first; its header
+sets the format. The runner builds from its top. Keep it current as you triage, file, settle and
+close changes. Give each change you send the runner its line where its priority puts it. Reread it
+before each edit, since the user may edit it by hand. Apply each reorder the user types in your tab
+or a seat relays verbatim. Apply it once, however many routes bring it, since a relative move
+applied twice moves the line twice. After an edit that gives a change a line or moves one up, send
+the runner `CHANGE <n>: <title>` for it. At start, read the order from the file. Your handoff names
+the file in place of the order.
 
 When `role:productivity-runner` has no live holder, have its tab opened as the watch paragraph in
 clear-frontier's protocol.md "Messages" says. Its messages are the table in

@@ -16,7 +16,7 @@ log, as the clear-frontier protocol.md's "Messages" says, and take up every chan
 `open`, `in-review` or `redirected`, and every `rejected` one whose file has no `Reverted:` line.
 When `role:productivity-agent` has no live holder, your message waits in its log; do what
 `role-address`'s denial says is left. When the user types here, pass everything they say to the
-productivity agent, and what they say about order, releases or holds verbatim.
+productivity agent, and what they say about the order verbatim.
 
 ## Messages
 
@@ -39,26 +39,29 @@ run. A settling seat's `APPROVED` and `REJECTED` name the one change it decided.
 ## Each change
 
 1. **Dispatch.** One subagent per change, or per group of changes touching the same file, by the
-   files each will touch, each member's file naming its group in a line `Group: <n>, <m>`. You work
-   the changes you take up that the priority queue, `skill-changes/priority.tsv`, marks released.
-   Reread it before each dispatch and each round, since the user may edit it by hand. A change it
-   marks held, or doesn't list, gets no dispatch and no further round until it is released. A revert
-   after `REJECTED` runs whatever the queue says. A change is in flight from dispatch until it is
-   `awaiting-user`, and holds its files until `APPROVED` or `REVERTED` frees them. Dispatch every
-   change you work at once, unless one touches a file another change holds. When one change or group
-   holds those files, still in flight, the change joins that group; otherwise it waits until every
-   holder has freed them. When the joining change's number is the group's new lowest, move the
-   group's landing to that number before the group's editor is next dispatched. Move `land/`,
-   `land-deletes`, `land-commit`, each `put-to-user-<n>.diff` and the before copies, and move branch
-   `<old lowest n>` to `<new lowest n>`, which keeps every commit. When the joining member already
-   has a branch `<new lowest n>`, rebase the old group branch's commits onto it, write the new tip to
-   `land-commit` and delete the old branch name. Waiting changes go in the queue's order, top first. A change named on
-   another's `Covers:` line leaves your loop and frees its files until that general change is
-   approved or rejected, as SKILL.md says. Set `in-review`.
+   files each will touch, each member's file naming its group in a line `Group: <n>, <m>`. You build
+   the changes you take up from the priority queue, `skill-changes/priority.tsv`. Reread it before
+   each dispatch and each round, since the user may edit it by hand. A change gets no dispatch and
+   no further round until it or a member of its group has a line. A revert after `REJECTED` runs
+   whether the queue lists the change or not. A change is in flight from dispatch until it is
+   `awaiting-user`, and holds its files until `APPROVED` or `REVERTED` frees them. Run at most 20
+   subagents at once, of every kind: editors, critics and revert editors. A subagent counts only
+   while it runs: one that has reported back counts again when you resume it. Give each free slot to
+   a revert first, since it frees files other changes wait on. Then give it to the highest listed
+   change with work you can dispatch now: its next round or its first dispatch. Dispatch a change
+   unless it touches a file another change holds. When one change or group holds those files, still
+   in flight, the change joins that group; otherwise it waits until every holder has freed them.
+   When the joining change's number is the group's new lowest, move the group's landing to that
+   number before the group's editor is next dispatched. Move `land/`, `land-deletes`, `land-commit`,
+   each `put-to-user-<n>.diff` and the before copies, and move branch `<old lowest n>` to `<new
+   lowest n>`, which keeps every commit. When the joining member already has a branch `<new lowest
+   n>`, rebase the old group branch's commits onto it, write the new tip to `land-commit` and delete
+   the old branch name. A change named on another's `Covers:` line leaves your loop and frees its
+   files until that general change is approved or rejected, as SKILL.md says. Set `in-review`.
 2. **The subagent edits**: a `skill-editor` (`~/.local/share/llm/agents/skill-editor.md`), in the
    background. Its definition carries how every editor works; its prompt names:
    - the change files' paths;
-   - the in-flight and held changes whose files its edits could overlap.
+   - the other changes holding files that its edits could overlap.
 
    When it reports an overlap with another change's edits, you sequence the two; when it reports
    an edit to a decided group member's marked text, you file that edit as a new change. A type

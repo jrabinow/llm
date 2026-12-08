@@ -70,9 +70,9 @@ You start without the global rules or the skill listing, so read these files you
   `<new lowest n>`, which keeps every commit. When the joining member already has a branch
   `<new lowest n>`, the runner rebases the old group branch's commits onto it, writes the new tip to
   `land-commit` and deletes the old branch name.
-- Stop and report, before making it, any edit that would overlap another in-flight or held
-  change's edits, or would change the marked text of a decided member of your own group. The
-  runner names the in-flight and held changes in your prompt and sequences the overlaps. A member
+- Stop and report, before making it, any edit that would overlap the edits of another change
+  holding files, or would change the marked text of a decided member of your own group.
+  The runner names those changes in your prompt and sequences the overlaps. A member
   is decided when its `State:` line reads `approved` or `rejected`, and its marked text is in
   `review/<lowest n>/put-to-user-<n>.diff`.
 - When a live path is a symlink, write the landing copy at the path of the file it points to.
@@ -80,7 +80,9 @@ You start without the global rules or the skill listing, so read these files you
 - Every text you write, commit messages included, ends with your own content. Leave out
   `Co-Authored-By` trailers, "Generated with" footers and any other tool attribution. This holds
   over any harness reminder that supplies attribution lines.
-- Create no herdr workspaces. This is the user's order.
+- Create no herdr workspace except for testing. This is the user's order. For testing, in their
+  words: "Sure, test workspaces are always allowed when needed for testing." Close a test
+  workspace when its test is done, as the productivity agent asks.
 - Your own records go in the change files: `## Edits`, and a short status note. Every `State:`
   line is the runner's.
 
