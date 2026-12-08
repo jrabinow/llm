@@ -2,11 +2,12 @@
 # Clear the detached worktrees the sweep never removes: those detached before the frontier-detached
 # mark existed (clear-frontier protocol.md, "Worktrees"). For each linked worktree that is detached,
 # carries no frontier-detached mark and is no baseline tree (the sweep removes those), it keeps the
-# tip as refs/archive/wt/<name> (<name> is the worktree's directory name; when that ref already
-# holds another commit, refs/archive/wt/<name>-<short sha>), then removes the worktree with
-# `git worktree remove`. It removes only a tree whose tip holds every file in it, so the archive
-# ref restores all it deletes. It is a one-time step: whoever lands it reads its dry-run list in
-# each repo the hq repo's runs.tsv lists, then runs it there once with --apply.
+# tip as the tag archive/wt/<name> (<name> is the worktree's directory name; when that tag already
+# holds another commit, archive/wt/<name>-<short sha>), then removes the worktree with
+# `git worktree remove`. A tag, unlike a ref of another kind, comes with a clone. It removes only a
+# tree whose tip holds every file in it, so the archive tag restores all it deletes. It is a
+# one-time step: whoever lands it reads its dry-run list in each repo the hq repo's runs.tsv lists,
+# then runs it there once with --apply.
 #
 # It keeps, and says why:
 #   - a tree with uncommitted changes, untracked files or ignored files (git worktree remove
@@ -63,8 +64,8 @@ check() {   # $1 path, $2 head, $3 locked, $4 prunable
   if [ -n "$st" ]; then
     echo "kept $wt: uncommitted changes, untracked files or ignored files"; kept=$((kept + 1)); return
   fi
-  name=$(basename "$wt"); ref="refs/archive/wt/$name"
-  git check-ref-format "$ref" || ref="refs/archive/wt/detached-${head:0:12}"
+  name=$(basename "$wt"); ref="refs/tags/archive/wt/$name"
+  git check-ref-format "$ref" || ref="refs/tags/archive/wt/detached-${head:0:12}"
   have=$(g rev-parse -q --verify "$ref^{commit}" 2>/dev/null)
   [ -z "$have" ] || [ "$have" = "$head" ] || ref="$ref-${head:0:12}"
   if [ $apply = 0 ]; then echo "would remove $wt: tip $head to $ref"; removed=$((removed + 1)); return; fi

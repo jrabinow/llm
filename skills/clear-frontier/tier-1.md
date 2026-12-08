@@ -15,4 +15,4 @@ One session works the frontier itself, an issue at a time in dependency order, a
 
 Done when the frontier is empty or holds only issues waiting on the user. Each tab you opened has also sent `DONE`. When the run ends, remove yourself the worktrees the sweep removes ("Worktrees" in protocol.md), then release the run lock as "The coordinator seat" in SKILL.md says.
 
-A cutoff costs little here: the claim, the branch, its stage ref and the review note are in the repo, and reading them as workflow.js's `prepPrompt` does tells you where an interrupted issue stands.
+A cutoff costs little here: the claim and the branch are in the repo, its stage record and the review note are in the run-state directory, and reading them as workflow.js's `prepPrompt` does tells you where an interrupted issue stands.

@@ -53,17 +53,19 @@
 // A node that passes review ends 'queued': its HEAD carries an approving review note and a clear
 // straw-man note, and merge-lane.sh --queue, run by a shell session, lands it.
 //
-// Progress lives in the repo, so a re-dispatch picks up where the last run stopped:
-//   refs/frontier/stage/<id>  a blob, written by the stage step at the head an implementer or fix
-//                             worker reports, and by the takeover's script: "implemented <hash>",
-//                             then the issue-file, also-close and bug-entry lines the merge queue reads
-//   refs/notes/review         the reviewer's verdict and findings on the reviewed commit
-//   refs/notes/straw          the straw-man's "clear" or "block" on the commit it read; "delta-clear"
+// Progress lives in the repo and in the run's records, so a re-dispatch picks up where the last run
+// stopped. Each record is read and written only through ~/.local/share/llm/bin/frontier-record
+// (its header gives where each one lives, in the run-state directory, which links to hq):
+//   stage <id>                written by the stage step at the head an implementer or fix worker
+//                             reports, and by the takeover's script: "implemented <hash>", then
+//                             the issue-file, also-close and bug-entry lines the merge queue reads
+//   review <id> <head>        the reviewer's verdict and findings on the reviewed commit
+//   straw <id> <head>         the straw-man's "clear" or "block" on the commit it read; "delta-clear"
 //                             when it read only a fix, which the merge queue doesn't take
-//   refs/notes/baseline       the full suite's result on a main commit, "exit <status>", then
+//   baseline <commit>         the full suite's result on a main commit, "exit <status>", then
 //                             "suite: <command>", then its output; written once per commit and
 //                             suite, and read by every reviewer
-//   refs/frontier/queue/<id>  the merge queue's outcome for a branch it couldn't land
+//   queue <id>                the merge queue's outcome for a branch it couldn't land
 //   state: closed on main     the merge queue's close
 
 export const meta = {
@@ -147,14 +149,15 @@ const LANDED = n => `If ${issue(n)} on ${MB} (git show ${MB}:${issue(n)}) says s
 const HOLDER = n => `the worktree that has ${BRANCH(n)} checked out (git worktree list, run from ${MAIN}); if none does, create one from ${MAIN} with git worktree add .claude/worktrees/${n.id}-work ${BRANCH(n)}`
 const RULING = o => o.decision === 'substantial' || o.decision === 'goal-risk'   // a straw-man objection no fix round settles
 const SQ = s => `'${String(s).replace(/'/g, `'\\''`)}'`   // a single-quoted shell word
+const FR = '~/.local/share/llm/bin/frontier-record'   // the run's records (its header says where they live)
 // The stage blob: the head being staged, then what the merge queue needs to land it. h is an
 // unquoted expansion that gives the head, such as $h; STAGE puts it inside double quotes.
-const STAGE = (n, h) => `git update-ref refs/frontier/stage/${n.id} "$(printf '%s\\n' "implemented ${h}" ${[
+const STAGE = (n, h) => `printf '%s\\n' "implemented ${h}" ${[
   `issue-file: ${issue(n)}`,
   ...(n.alsoClose ? [`also-close: ${n.alsoClose.map(a => `${a.id}:${A.issuesDir}/${a.file}`).join(' ')}`] : []),
   ...(A.bugList && n.bugEntry ? [`bug-entry: ${n.bugEntry}`] : []),
-].map(SQ).join(' ')} | git hash-object -w --stdin)"`
-const CHECKOUT = head => `You work in your own isolated worktree. Check out the commit under review there, detached: git switch --detach ${head}. Change no branch and push nothing; your only write to the repo is the note named below. Other reviewers write notes at the same time, so if git notes add fails because the notes ref moved, run it again.`
+].map(SQ).join(' ')} | ${FR} write stage ${n.id}`
+const CHECKOUT = head => `You work in your own isolated worktree. Check out the commit under review there, detached: git switch --detach ${head}. Change no branch and push nothing. Your only write is the record named below, which ${FR} keeps in the run-state directory, outside the repo.`
 // Workers run side by side in one session and share its scratchpad, so each keeps its files in a
 // directory named from its label (review:0036#2 gives review-0036-2). A re-run reuses the label, so
 // the worker empties the directory first.
@@ -236,20 +239,20 @@ if [ "$h" != "$WHO" ]; then
   "$CLAIM" "$ID" "$WHO" || die "could not claim $ID for $WHO"
 fi
 cd "$wt" || die "cd $wt"
-${STAGE(n, '$(git rev-parse HEAD)')} || die "could not write refs/frontier/stage/$ID"
+${STAGE(n, '$(git rev-parse HEAD)')} || die "could not write the stage record of $ID"
 printf '{"ok":true,"landed":false,"head":"%s"}\\n' "$(git rev-parse HEAD)"`)
 }
 
 // Stage: record the stage at the commit hash an implementer or a fix reported, if the branch is at it.
-// A scripted agent in the main working tree writes it, because the harness's guard refuses git
-// update-ref to a worktree-isolated agent such as the implementer. The fix's stage goes the same
-// way, so only scripted steps write the stage ref.
+// A scripted agent in the main working tree writes it, because the harness's guard refuses the
+// stage write's command to a worktree-isolated agent such as the implementer. The fix's stage goes
+// the same way, so only scripted steps write the stage record.
 function stagePrompt(n, head) {
   return SCRIPTED_PROMPT(`Record the stage of issue ${n.id} in ${MAIN} at ${head}.`, `${NODE_VARS(n)} R=${SQ(head)}
 case "$R" in ''|*[!0-9a-f]*) die "the reported head $R is not a commit hash";; esac
 h=$(git rev-parse --verify -q "$R^{commit}") || die "the reported head $R is not a commit"
 [ "$(git rev-parse --verify -q "refs/heads/$B")" = "$h" ] || die "$B is not at $h, the head the worker reported"
-${STAGE(n, '$h')} || die "could not write refs/frontier/stage/$ID"
+${STAGE(n, '$h')} || die "could not write the stage record of $ID"
 printf '{"ok":true}\\n'`)
 }
 
@@ -257,14 +260,14 @@ function reviewPrompt(n, head, ctx, label) {
   const was = ctx.base ? `at ${ctx.base}` : `on ${MB}`
   const scope = ctx.full
     ? `This is a full review of the whole branch, ${MB}...${head}.`
-    : `This is a delta review. The previous review's verdict and findings are in git notes --ref=review show ${ctx.prevHead}. Check each previous finding at ${head}, and review the fix for anything it broke: git diff ${ctx.prevHead}..${head}, or, when ${ctx.prevHead} isn't an ancestor of ${head} (the branch was rebased since), git range-diff ${MB} ${ctx.prevHead} ${head}, which shows the commits the rebase changed and the new ones. Do a full review of ${MB}...${head} instead, and report full=true, when the branch has drifted far from its last full review, ${ctx.lastFullHead || "the commit on that note's full-review-at: line"}: the branch's own changes since it come to more than 300 lines (git diff --shortstat <it>..${head} when it is an ancestor of ${head}; on a rebased branch, the lines in the commits git range-diff ${MB} <it> ${head} shows as new or changed)${ctx.lastFullHead ? '' : ', or the note has no full-review-at: line'}. Do one as well when that note's rounds-since-full: line is 2 or more, so a full review comes every third round across runs.`
+    : `This is a delta review. The previous review's verdict and findings are in ${FR} show review ${n.id} ${ctx.prevHead}. Check each previous finding at ${head}, and review the fix for anything it broke: git diff ${ctx.prevHead}..${head}, or, when ${ctx.prevHead} isn't an ancestor of ${head} (the branch was rebased since), git range-diff ${MB} ${ctx.prevHead} ${head}, which shows the commits the rebase changed and the new ones. Do a full review of ${MB}...${head} instead, and report full=true, when the branch has drifted far from its last full review, ${ctx.lastFullHead || "the commit on that note's full-review-at: line"}: the branch's own changes since it come to more than 300 lines (git diff --shortstat <it>..${head} when it is an ancestor of ${head}; on a rebased branch, the lines in the commits git range-diff ${MB} <it> ${head} shows as new or changed)${ctx.lastFullHead ? '' : ', or the note has no full-review-at: line'}. Do one as well when that note's rounds-since-full: line is 2 or more, so a full review comes every third round across runs.`
   return `${HEAD}Review issue ${n.id} ("${n.title}"), independently of the agent that wrote it: work from the issue, the diff and the decisions record, never from the builder's account of the work. ${CHECKOUT(head)}
 0. ${LANDED(n)} (Report landed=true.)
 ${scope}
 1. Read the diff and each commit message (git log ${MB}..${head}). Look for correctness bugs: wrong logic or conditions, unhandled edge cases (empty, missing, very large, boundaries), errors swallowed or misreported, races and shared state, resources left open, injection or unsafe input handling, and secrets in code or output. Check each commit message for attribution trailers or footers (Co-Authored-By, "Generated with"): the harness reminds workers to add them, against their instructions, and they don't ship.
 2. Read ${issue(n)}${n.alsoClose ? ` and ${ALSO(n)}, which this branch also carries` : ''}. From the acceptance criteria, derive the cases the change must handle, on your own reading and not the implementer's tests. Check each case against the code, and run it where a quick test or command can. Where the change added a test, confirm it fails without the change: in your worktree, switch to ${MB} with only the new test files applied, run them, then switch back. An operational or docs issue may have no test; judge it by its gate and the recorded result.
 3. Run ${GATE(n)} and ${FULL} at ${head}. ${ctx.base
-    ? `The baseline step ran the suite at ${ctx.base}, ${MB}'s commit for this run, so you run it only at ${head}. git notes --ref=baseline show ${ctx.base} holds that result: "exit <status>", then "suite: <command>", then its output. If the exit is non-zero and the output doesn't show which tests failed (the suite stopped before running any, say), switch your worktree to ${ctx.base} and run the suite there as well.`
+    ? `The baseline step ran the suite at ${ctx.base}, ${MB}'s commit for this run, so you run it only at ${head}. ${FR} show baseline ${ctx.base} prints that result: "exit <status>", then "suite: <command>", then its output. If the exit is non-zero and the output doesn't show which tests failed (the suite stopped before running any, say), switch your worktree to ${ctx.base} and run the suite there as well.`
     : `Then switch your worktree to ${MB} and run the suite there, so you know which tests were already failing.`} A test that passes ${was} and fails at ${head} is a problem; one already failing ${was} is not, and you mention it in problems as "PRE-EXISTING: <test>".
 4. Look for anything in the diff that shouldn't ship whatever the issue says: work the issue didn't ask for, a commit that doesn't build, a break of the repo rules below, a secret. If the change adds or alters a guard, check it against "Guards need independent inputs" in ${A.protocol}. Find every substantial decision on this issue that neither the PM nor the user has settled yet, as ${A.protocol} defines it: a provisional entry under "Decisions" in the issue file with no settled entry for it in ${A.decisions} on ${MB}, or an entry in ${A.decisions} still waiting on the user. Then apply the danger rule at the top of "Who settles what" in ${A.protocol} to the change itself and to every decision behind it, the PM's included: a decision that trades the project's goal against risk, in either direction, counts as unsettled until the user has answered it in ${A.decisions}. Only a decision that removes a danger at no cost to the goal doesn't hold. List each one in problems as "HOLD: <decision id> <what it is>".
 5. Check the change against the record: the issue's "Already settled" section${A.digest ? `, the requirements digest (${A.digest})` : ''} and ${A.decisions} on ${MB}. Route each finding that the change conflicts with a decision, or needs one nobody has made, as "The record settles first" in ${A.protocol} says, and write it by where it goes:
@@ -273,7 +276,7 @@ ${scope}
    - open and substantial: "DECISION: <the question, the options, and what the record says>";
    - it trades the project's goal against risk: "HOLD: <decision id, or the question when none was made> <what it is>".
 Approve only when the acceptance criteria are met and no finding remains that would make the change wrong to ship (wrong behaviour, a regression, a security hole, a conflict with the record, a decision still to make); style notes don't block. A HOLD or a DECISION line goes past a fix round to the PM: approve if the rest of the change is right, and keep those lines. List each problem concretely, with file:line and what is wrong.
-Last, record your verdict on ${head} without changing any commit: git notes --ref=review add -f -F <file> ${head}, where the file holds a first line "<approve|reject> ${n.id}: <one line>", then "full-review-at: <${head} if this review is full, else the previous note's full-review-at: hash>", then "rounds-since-full: <0 if this review is full, else one more than the previous note's, or 1 when it has none>", then every finding, HOLD and DECISION line. The merge queue reads the first line; the next round reads the findings.
+Last, record your verdict on ${head} without changing any commit: ${FR} write review ${n.id} ${head} < <file>, where the file holds a first line "<approve|reject> ${n.id}: <one line>", then "full-review-at: <${head} if this review is full, else the previous note's full-review-at: hash>", then "rounds-since-full: <0 if this review is full, else one more than the previous note's, or 1 when it has none>", then every finding, HOLD and DECISION line. The merge queue reads the first line; the next round reads the findings.
 ${SCRATCH(label)}
 ${RULES}
 Report landed, approve, problems, head, full, and changedLines (from git diff --shortstat ${MB}...${head}).`
@@ -288,7 +291,7 @@ function strawPrompt(n, head, since, label) {
 ${scope}
 Hunt for any concrete way ${MB} would be worse after this merge. Places to look include callers of the changed code, the real data's shape, acceptance criteria it misses, edge cases, behaviour the issue never asked for, and conflicts with decisions in ${A.decisions} on ${MB}. If the change adds or alters a guard, test it against "Guards need independent inputs" in ${A.protocol}; each way it falls short is an objection.
 For each objection, give a concrete scenario and evidence. Reproduce it where you can (a test, a command, a read-only query against the data, or a fixture you build), and set reproduced accordingly. Mark it blocking only if it is reproduced, or the code plainly shows it, and it would be wrong to ship. For an objection that the change conflicts with a decision, or needs one nobody has made, check the record (the issue's "Already settled" section${A.digest ? `, the requirements digest (${A.digest})` : ''} and ${A.decisions} on ${MB}) and set decision as "The record settles first" in ${A.protocol} routes it: "settled" (cite the entry in evidence), "small", "substantial" or "goal-risk". A conflict with a decision the record settles is wrong to ship, so it is blocking. An empty list is a valid answer when the branch holds up.
-Last, record your result on ${head}: git notes --ref=straw add -f -m "<${since ? 'delta-clear' : 'clear'}|block> ${n.id}: <one line>" ${head}, using "block" if any objection is blocking or its decision is "substantial" or "goal-risk".
+Last, record your result on ${head}: printf '%s\\n' "<${since ? 'delta-clear' : 'clear'}|block> ${n.id}: <one line>" | ${FR} write straw ${n.id} ${head}, using "block" if any objection is blocking or its decision is "substantial" or "goal-risk".
 ${SCRATCH(label)}
 ${RULES}
 Report landed, head and objections.`
@@ -307,22 +310,22 @@ Report status "done" (or "needs-decision"), the new full HEAD hash of ${BRANCH(n
 }
 
 // Baseline: the full suite's result on main's commit, run once per commit and suite in a scratch
-// checkout made and removed here, and kept as a note on the commit for every reviewer of every run.
-// The note's second line names the suite, so a changed fullTests runs again. The suite's output goes
-// into the note, not into the agent's context. A step that ends before removing its tree (a timeout,
+// checkout made and removed here, and kept as the commit's baseline record for every reviewer of
+// every run. The record's second line names the suite, so a changed fullTests runs again. The
+// suite's output goes into the record, not into the agent's context. A step that ends before removing its tree (a timeout,
 // say) leaves it to the sweep, which removes every baseline-<commit> tree.
 function baselinePrompt() {
   return SCRIPTED_PROMPT(`Record the full test suite's result on ${MB} in ${MAIN}.`, `T=${SQ(A.fullTests)} K=${SQ('suite: ' + String(A.fullTests).replace(/\s+/g, ' '))}
 c=$(git rev-parse --verify -q "$MB^{commit}") || die "no branch $MB"
-if [ "$(git notes --ref=baseline show "$c" 2>/dev/null | sed -n 2p)" = "$K" ]; then printf '{"ok":true,"commit":"%s"}\\n' "$c"; exit 0; fi
+if [ "$(${FR} show baseline "$c" 2>/dev/null | sed -n 2p)" = "$K" ]; then printf '{"ok":true,"commit":"%s"}\\n' "$c"; exit 0; fi
 wt="$MAIN/.claude/worktrees/baseline-$c"
 [ ! -e "$wt" ] || die "$wt is left from an earlier baseline of $c that didn't finish; the sweep removes it"
 log=$(mktemp) || die "mktemp"
 git worktree add -q --detach "$wt" "$c" || die "git worktree add for $c"
 (cd "$wt" && bash -c "$T") >"$log" 2>&1; st=$?
-{ printf 'exit %s\\n%s\\n' "$st" "$K"; cat "$log"; } >"$log.note" && git notes --ref=baseline add -f -F "$log.note" "$c" || die "could not write the baseline note on $c"
+{ printf 'exit %s\\n%s\\n' "$st" "$K"; cat "$log"; } >"$log.note" && ${FR} write baseline "$c" <"$log.note" || die "could not write the baseline record of $c"
 rm -f "$log" "$log.note"
-git worktree remove --force "$wt" || die "the note is written, but git worktree remove failed for $wt"
+git worktree remove --force "$wt" || die "the record is written, but git worktree remove failed for $wt"
 printf '{"ok":true,"commit":"%s"}\\n' "$c"`, ' The suite can run for minutes: give the Bash call a timeout of 600000 ms, its longest.')
 }
 
@@ -346,7 +349,7 @@ while IFS= read -r b; do
     git worktree remove "$wt" || { kept+=("$b (git worktree remove failed)"); continue; }
   fi
   git branch -q -D "$b" || { kept+=("$b (git branch -D failed)"); continue; }
-  for r in stage queue hold; do git update-ref -d "refs/frontier/$r/$id" 2>/dev/null; done
+  for r in stage queue hold; do ${FR} rm "$r" "$id"; done
   [ -z "$(claimant "$id")" ] || "$RELEASE" "$id"
   removed+=("$id")
 done < <(git for-each-ref --format='%(refname:lstrip=2)' refs/heads/frontier/)

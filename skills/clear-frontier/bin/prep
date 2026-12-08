@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepare an issue's branch for its next step in the workflow: has the issue landed; how far did an
-# earlier run get (stage ref and review notes); free the branch if another worktree holds it,
+# earlier run get (its stage, review and straw records); free the branch if another worktree holds it,
 # committing that worktree's unfinished work there and detaching it; claim the issue and its
 # also-close issues for wf-<id>. Decides nothing: the caller acts on the one JSON line it prints last.
 # A linked worktree it detaches gets frontier-detached in its git dir, holding the commit it was left
@@ -59,6 +59,7 @@ git rev-parse --verify -q "refs/heads/$MB" >/dev/null || die "no branch $MB in $
 landed() { git show "$MB:$1" 2>/dev/null | awk 'NR == 1 && /^---/ {f = 1; next} f && /^---/ {exit} f && /^state:[[:space:]]*closed[[:space:]]*\r?$/ {c = 1} END {exit !c}'; }
 holder() { git worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree / {w = substr($0, 10)} $0 == "branch " b {print w; exit}'; }
 claimant() { git cat-file blob "refs/claims/$1" 2>/dev/null | head -n 1; }
+fr() { "${FRONTIER_RECORD:-$HOME/.local/share/llm/bin/frontier-record}" "$@"; }   # the run's records
 # Claim $1 for wf-<id>. One already held by wf-<id> is this issue's from an earlier run: keep it.
 # One held by anyone else stops prep, and is left as it is.
 claim() {
@@ -76,9 +77,9 @@ stage=none head= lines=0 commit=
 if git rev-parse --verify -q "refs/heads/$B" >/dev/null; then
   head=$(git rev-parse "refs/heads/$B") || die "git rev-parse $B"
   lines=$(git diff --shortstat "$MB...$head" | awk '{for (i = 2; i <= NF; i++) if ($i ~ /^(insertion|deletion)/) n += $(i - 1)} END {print n + 0}')
-  if [ "$(git cat-file blob "refs/frontier/stage/$ID" 2>/dev/null | head -n 1)" = "implemented $head" ]; then
+  if [ "$(fr show stage "$ID" 2>/dev/null | head -n 1)" = "implemented $head" ]; then
     stage=implemented
-    rv=$(git notes --ref=review show "$head" 2>/dev/null); st=$(git notes --ref=straw show "$head" 2>/dev/null)
+    rv=$(fr show review "$ID" "$head" 2>/dev/null); st=$(fr show straw "$ID" "$head" 2>/dev/null)
     st=${st%%$'\n'*}
     # The same checks as merge-lane.sh's approved(): HOLD and DECISION lines bare or as list items,
     # and a whole-branch "clear <id>" note for this id alone.

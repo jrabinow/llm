@@ -17,8 +17,9 @@
 #                           land that head as built
 #   merge-lane.sh           land one branch, configured by the single-branch environment below
 #
-# Queue mode reads its settings from $(git rev-parse --git-common-dir)/frontier/queue.env
-# (QUEUE_CONFIG overrides the path), a file it sources, written once per run:
+# Queue mode reads its settings from queue.env in the run-state directory, which
+# ~/.local/share/llm/bin/frontier-record dir prints (QUEUE_CONFIG overrides the path), a file it
+# sources, written once per run:
 #   REPO=/abs/path/of/main/worktree
 #   MAIN_BRANCH=main        optional; the branch REPO has checked out and work lands on
 #   SETUP='npm ci'          run at the root of each fresh tree before the tests; empty for none
@@ -31,16 +32,20 @@
 # DECISION line, or with them ratified for that head (below), and a "clear <id>" straw-man note
 # unless REQUIRE_STRAW=0, and lands them smallest diff first. Every check is on the head itself, so
 # a commit a run adds after approval waits until review and the straw-man clear it in turn.
-# A branch's issue file, also-close list and bug-list entry come from the "issue-file:",
-# "also-close:" and "bug-entry:" lines of its stage ref, refs/frontier/stage/<id>, which the
-# implementer writes with the head it built.
+# Every record named below is a file in the run-state directory, read and written only through
+# frontier-record (FRONTIER_RECORD overrides its path): `frontier-record show <kind> <id> [<head>]`.
+# The notes are its review and straw records on a head.
 #
-# A branch with a hold, refs/frontier/hold/<id> (a blob: "held <id>: <reason>"), is skipped and
+# A branch's issue file, also-close list and bug-list entry come from the "issue-file:",
+# "also-close:" and "bug-entry:" lines of its stage record, which the implementer writes with the
+# head it built.
+#
+# A branch with a hold record ("held <id>: <reason>") is skipped and
 # recorded nowhere, whatever its notes say. The runner sets one when the PM settles a question for a
 # node still in flight, and deletes it once the node's redo passes review.
 #
-# A ratification, refs/frontier/ratified/<id> (a blob: "ratified <id> at <head>: settled in
-# <commit>"), lets the queue land that exact head although its review note carries HOLD or DECISION
+# A ratification record ("ratified <id> at <head>: settled in <commit>") lets the queue land that
+# exact head although its review note carries HOLD or DECISION
 # lines: the PM settled them in <commit>, keeping the branch as built. --ratify writes it, and only
 # when the branch is still at <head>, the head's review note approves, its straw-man note is clear
 # (unless REQUIRE_STRAW=0) and the branch has no hold; otherwise it exits 2, saying why. The queue
@@ -49,13 +54,13 @@
 # A lock, refs/locks/merge-queue, keeps two queue runs from overlapping. A lock whose holder process
 # has died on this host is taken over, so a run killed halfway can simply be run again.
 #
-# A branch that doesn't land gets its outcome recorded in refs/frontier/queue/<id>, a blob read with
-# git cat-file blob: a first line "<outcome> <id>", then head, main, exit, reason and the tail of
-# the output. Outcomes: conflict (the rebase onto main conflicts; the reason names the files), setup
-# (SETUP fails), red (the gate or the suite fails on the candidate), close-failed (the close refuses
-# the candidate), busy (main kept moving under every rebuild), failed (anything else). A branch whose
-# recorded head and main are both unchanged isn't tried again, except after setup or busy, which a
-# re-run may clear. A branch that lands has its record deleted.
+# A branch that doesn't land gets its outcome in its queue record: a first line "<outcome> <id>",
+# then head, main, exit, reason and the tail of the output. Outcomes: conflict (the rebase onto
+# main conflicts; the reason names the files), setup (SETUP fails), red (the gate or the suite
+# fails on the candidate), close-failed (the close refuses the candidate), busy (main kept moving
+# under every rebuild), failed (anything else). A branch whose recorded head and main are both
+# unchanged isn't tried again, except after setup or busy, which a re-run may clear. A branch that
+# lands has its record deleted.
 #
 # Queue exit codes: 0 every approved branch landed, or none waited (held branches aside); 20 at
 # least one branch has a recorded outcome; 21 the queue stopped early: the suite fails on main too
@@ -105,6 +110,8 @@
 set -uo pipefail
 SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 MAIN_BRANCH=${MAIN_BRANCH:-main}
+FR=${FRONTIER_RECORD:-$HOME/.local/share/llm/bin/frontier-record}
+fr() { "$FR" --repo "${REPO:-.}" "$@"; }   # the run's records, for the repo the queue lands on
 
 # fm FIELD: FIELD's value in the frontmatter of the issue file on stdin (the block between a first
 # line "---" and the next line starting "---"; empty when that block never closes), trailing
@@ -126,22 +133,22 @@ closed_on_main() { [ "$(git show "$MAIN_BRANCH:$1" 2>/dev/null | fm state)" = cl
 on_main() { [ "$(git -C "$REPO" symbolic-ref -q --short HEAD)" = "$MAIN_BRANCH" ]; }
 
 ratified() {   # ratified <sha> <id>: the PM's settlement keeps <sha> as built
-  git cat-file blob "refs/frontier/ratified/$2" 2>/dev/null | head -1 | grep -q "^ratified $2 at $1:"
+  fr show ratified "$2" 2>/dev/null | head -1 | grep -q "^ratified $2 at $1:"
 }
 
 reviewed() {   # reviewed <sha> <id>: the review note on <sha> approves it
-  git notes --ref=review show "$1" 2>/dev/null | head -1 | grep -q "^approve $2:"
+  fr show review "$2" "$1" 2>/dev/null | head -1 | grep -q "^approve $2:"
 }
 
 straw_clear() {   # straw_clear <sha> <id>: a whole-branch straw-man cleared <sha>
-  git notes --ref=straw show "$1" 2>/dev/null | head -1 | grep -Eq "^clear $2([: ]|\$)"
+  fr show straw "$2" "$1" 2>/dev/null | head -1 | grep -Eq "^clear $2([: ]|\$)"
 }
 
 approved() {   # approved <sha> <id> <require-straw>: the notes on <sha> clear it to land
   reviewed "$1" "$2" || return 1
   # Reviewers write these lines bare or as list items ("- HOLD: ..."); either holds the branch,
   # unless the PM ratified them for this head.
-  if git notes --ref=review show "$1" 2>/dev/null | grep -Eq '^[[:space:]]*([-*][[:space:]]+)?(HOLD|DECISION)\b'; then
+  if fr show review "$2" "$1" 2>/dev/null | grep -Eq '^[[:space:]]*([-*][[:space:]]+)?(HOLD|DECISION)\b'; then
     ratified "$1" "$2" || return 1
   fi
   [ "$3" = 1 ] || return 0
@@ -149,7 +156,7 @@ approved() {   # approved <sha> <id> <require-straw>: the notes on <sha> clear i
 }
 
 held() {   # held <id>: the branch has a hold, and the queue leaves it alone
-  git rev-parse -q --verify "refs/frontier/hold/$1" >/dev/null
+  fr show hold "$1" >/dev/null 2>&1
 }
 
 can_sign() {
@@ -162,7 +169,7 @@ q() { printf 'queue: %s\n' "$*"; }
 
 load_config() {   # source queue.env, export the queue's settings, and cd to REPO
   local cfg
-  cfg=${QUEUE_CONFIG:-$(git -C "${REPO:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/frontier/queue.env}
+  cfg=${QUEUE_CONFIG:-$(fr dir)/queue.env}
   # shellcheck disable=SC1090
   [ -f "$cfg" ] && . "$cfg"
   : "${REPO:?set in $cfg}" "${FULL_TESTS:?set in $cfg}" "${CLOSE_CMD:?set in $cfg}" "${RELEASE_CMD:?set in $cfg}"
@@ -177,7 +184,7 @@ candidates() {   # one line "<diff size> <head> <branch>" per branch the queue w
     id=${b#frontier/}; head=$(git rev-parse "$b")
     held "$id" && continue
     approved "$head" "$id" "$REQUIRE_STRAW" || continue
-    file=$(git cat-file blob "refs/frontier/stage/$id" 2>/dev/null | sed -n 's/^issue-file: //p' | head -1)
+    file=$(fr show stage "$id" 2>/dev/null | sed -n 's/^issue-file: //p' | head -1)
     if [ -n "$file" ] && closed_on_main "$file"; then
       continue   # landed and closed; the run's sweep removes the branch
     fi
@@ -187,7 +194,7 @@ candidates() {   # one line "<diff size> <head> <branch>" per branch the queue w
 }
 
 run_queue() {
-  local lock_ref=refs/locks/merge-queue me held holder hpid hhost
+  local lock_ref=refs/locks/merge-queue me held holder hpid hhost done_pass
   load_config
   on_main || { q "$REPO has $(git symbolic-ref -q --short HEAD || echo 'a detached HEAD') checked out, not $MAIN_BRANCH"; exit 1; }
 
@@ -205,36 +212,38 @@ run_queue() {
       q "another queue run holds the lock ($holder)"; exit 22
     fi
   fi
-  trap 'git -C "$REPO" update-ref -d '"$lock_ref"' '"$me"' 2>/dev/null' EXIT
+  # However the pass ends, it commits the run's records in hq and frees the lock.
+  done_pass='fr commit >/dev/null || q "the run'"'"'s records are written but not committed in hq"; git -C "$REPO" update-ref -d '"$lock_ref"' '"$me"' 2>/dev/null'
+  trap "$done_pass" EXIT
 
   if ! can_sign; then q "signing key locked; nothing landed"; exit 21; fi
 
   # Candidates, smallest diff first.
   local b id head file order h
-  for h in $(git for-each-ref --format='%(refname:short)' 'refs/frontier/hold/*'); do
-    q "${h#frontier/hold/}: $(git cat-file blob "$h" | head -1); skipped"
+  for h in $(fr ids hold); do
+    q "$h: $(fr show hold "$h" | head -1); skipped"
   done
   order=$(candidates | sort -n -k1,1 | cut -d' ' -f3)
   [ -n "$order" ] || { q "nothing approved waits"; exit 0; }
 
   local needfix=0 landed=0 stage also bug rec rec_head rec_main main_sha rc out reason outcome tmp
-  tmp=$(mktemp); trap 'rm -f "$tmp"; git -C "$REPO" update-ref -d '"$lock_ref"' '"$me"' 2>/dev/null' EXIT
+  tmp=$(mktemp); trap 'rm -f "$tmp"; '"$done_pass" EXIT
   for b in $order; do
     on_main || { q "stopped: $REPO left $MAIN_BRANCH; put it back on $MAIN_BRANCH"; exit 21; }
     id=${b#frontier/}; head=$(git rev-parse "$b"); main_sha=$(git rev-parse "$MAIN_BRANCH")
-    rec=$(git cat-file blob "refs/frontier/queue/$id" 2>/dev/null || true)
+    rec=$(fr show queue "$id" 2>/dev/null || true)
     rec_head=$(printf '%s\n' "$rec" | sed -n 's/^head: //p'); rec_main=$(printf '%s\n' "$rec" | sed -n 's/^main: //p')
     if [ -n "$rec" ] && [ "$rec_head" = "$head" ] && [ "$rec_main" = "$main_sha" ] \
        && ! printf '%s\n' "$rec" | head -1 | grep -q '^\(setup\|busy\) '; then
       q "$id: $(printf '%s\n' "$rec" | head -1 | cut -d' ' -f1), unchanged since recorded; skipped"
       needfix=1; continue
     fi
-    stage=$(git cat-file blob "refs/frontier/stage/$id" 2>/dev/null || true)
+    stage=$(fr show stage "$id" 2>/dev/null || true)
     file=$(printf '%s\n' "$stage" | sed -n 's/^issue-file: //p' | head -1)
     also=$(printf '%s\n' "$stage" | sed -n 's/^also-close: //p' | head -1)
     bug=$(printf '%s\n' "$stage" | sed -n 's/^bug-entry: //p' | head -1)
     if [ -z "$file" ]; then
-      rc=1; outcome=failed; reason="no issue-file line in refs/frontier/stage/$id"; : >"$tmp"
+      rc=1; outcome=failed; reason="no issue-file line in $id's stage record"; : >"$tmp"
     else
       BRANCH=$b ID=$id ISSUE_FILE=$file ALSO_CLOSE=$also BUG_ENTRY=$bug bash "$SELF" 2>&1 | tee "$tmp"
       rc=${PIPESTATUS[0]}
@@ -250,8 +259,7 @@ run_queue() {
       esac
     fi
     if [ "$outcome" = merged ]; then
-      git update-ref -d "refs/frontier/queue/$id" 2>/dev/null
-      git update-ref -d "refs/frontier/ratified/$id" 2>/dev/null
+      fr rm queue "$id"; fr rm ratified "$id"
       landed=$((landed + 1)); q "$id: merged"; continue
     fi
     # These causes lie outside the branch: record nothing, so the next run retries it.
@@ -259,14 +267,13 @@ run_queue() {
       7) q "$id: $reason"; q "stopped: nothing recorded; clear the cause and run the queue again"; exit 21 ;;
       1) can_sign || { q "$id: signing key locked"; q "stopped: nothing recorded; unlock the key and run the queue again"; exit 21; } ;;
     esac
-    out=$(printf '%s %s\nhead: %s\nmain: %s\nexit: %s\nreason: %s\n--- output tail\n%s\n' \
-      "$outcome" "$id" "$head" "$main_sha" "$rc" "$reason" "$(tail -30 "$tmp")" | git hash-object -w --stdin)
-    git update-ref "refs/frontier/queue/$id" "$out"
+    printf '%s %s\nhead: %s\nmain: %s\nexit: %s\nreason: %s\n--- output tail\n%s\n' \
+      "$outcome" "$id" "$head" "$main_sha" "$rc" "$reason" "$(tail -30 "$tmp")" | fr write queue "$id"
     q "$id: $outcome ($reason)"
     needfix=1
     if [ "$rc" = 5 ]; then q "stopped: every later branch would hit the same cause"; exit 21; fi
   done
-  q "$landed merged; read refs/frontier/queue/<id> for the rest"
+  q "$landed merged; read frontier-record show queue <id> for the rest"
   [ "$needfix" = 0 ] && exit 0 || exit 20
 }
 
@@ -277,13 +284,12 @@ ratify() {   # ratify <id> <commit> <head>
   head=$(git rev-parse -q --verify "refs/heads/frontier/$id") || { q "ratify $id: no branch frontier/$id"; exit 2; }
   read=$(git rev-parse -q --verify "$3^{commit}") || { q "ratify $id: no commit $3"; exit 1; }
   [ "$read" = "$head" ] || { q "ratify $id: frontier/$id is at $head, not $read; not ratified"; exit 2; }
-  held "$id" && { q "ratify $id: $(git cat-file blob "refs/frontier/hold/$id" | head -1); not ratified"; exit 2; }
+  held "$id" && { q "ratify $id: $(fr show hold "$id" | head -1); not ratified"; exit 2; }
   reviewed "$head" "$id" || { q "ratify $id: the review note on $head doesn't approve it; not ratified"; exit 2; }
   if [ "$REQUIRE_STRAW" = 1 ] && ! straw_clear "$head" "$id"; then
     q "ratify $id: no clear straw-man note on $head; not ratified"; exit 2
   fi
-  blob=$(printf 'ratified %s at %s: settled in %s\n' "$id" "$head" "$commit" | git hash-object -w --stdin)
-  git update-ref "refs/frontier/ratified/$id" "$blob" || exit 1
+  printf 'ratified %s at %s: settled in %s\n' "$id" "$head" "$commit" | fr write ratified "$id" || exit 1
   q "ratify $id: $head ratified, settled in $commit"
   exit 0
 }
@@ -328,7 +334,7 @@ fi
 can_sign || { log "signing key locked"; exit 1; }
 
 HEAD_SHA=$(git rev-parse --verify -q "$BRANCH^{commit}") || { log "no branch $BRANCH"; exit 1; }
-held "$ID" && { log "$(git cat-file blob "refs/frontier/hold/$ID" | head -1); not landed"; exit 2; }
+held "$ID" && { log "$(fr show hold "$ID" | head -1); not landed"; exit 2; }
 if git merge-base --is-ancestor "$HEAD_SHA" "$MAIN_BRANCH"; then
   log "already in main; landing the close"
 else

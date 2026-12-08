@@ -3,7 +3,8 @@ branches, --follow, and --ratify. Each runs against a scratch repo.
 
   python3 -m unittest tests/test_merge_lane.py
 
-MERGE_LANE_BIN overrides the script under test (default: ../skills/clear-frontier/merge-lane.sh).
+MERGE_LANE_BIN overrides the script under test (default: ../skills/clear-frontier/merge-lane.sh), and
+FRONTIER_RECORD the frontier-record it reads the run's records with (default: ../bin/frontier-record).
 """
 import os
 import socket
@@ -14,6 +15,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get('MERGE_LANE_BIN') or os.path.join(HERE, '..', 'skills', 'clear-frontier', 'merge-lane.sh')
+RECORD = os.environ.get('FRONTIER_RECORD') or os.path.join(HERE, '..', 'bin', 'frontier-record')
 
 CLOSE = """#!/usr/bin/env bash
 f=issues/$1.md
@@ -43,7 +45,16 @@ class MergeLane(unittest.TestCase):
         self.cfg = os.path.join(self.tmp.name, 'queue.env')
         with open(self.cfg, 'w') as fh:
             fh.write(f"REPO={self.repo}\nFULL_TESTS=true\nCLOSE_CMD=bin/close\nRELEASE_CMD=true\n")
-        self.env = dict(os.environ, QUEUE_CONFIG=self.cfg, FOLLOW_POLL='1')
+        # The run's records live in a scratch hq, which registers the repo as run t.
+        self.hq = os.path.join(self.tmp.name, 'hq')
+        os.makedirs(self.hq)
+        with open(os.path.join(self.hq, 'runs.tsv'), 'w') as fh:
+            fh.write(f't\t{self.repo}\n')
+        for a in (('init', '-q', '-b', 'main'), ('config', 'user.name', 't'), ('config', 'user.email', 't@t'),
+                  ('config', 'commit.gpgsign', 'false')):
+            subprocess.run(['git', '-C', self.hq, *a], check=True)
+        self.env = dict(os.environ, QUEUE_CONFIG=self.cfg, FOLLOW_POLL='1', FRONTIER_HQ=self.hq,
+                        FRONTIER_RECORD=RECORD)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -63,19 +74,27 @@ class MergeLane(unittest.TestCase):
         subprocess.run(['git', '-C', tree, 'add', name], check=True)
         subprocess.run(['git', '-C', tree, 'commit', '-qm', name], check=True)
         head = self.g('rev-parse', f'frontier/{id}')
-        blob = self.g('hash-object', '-w', '--stdin', data=f'implemented {head}\nissue-file: issues/{id}.md\n')
-        self.g('update-ref', f'refs/frontier/stage/{id}', blob)
+        self.record('write', 'stage', id, data=f'implemented {head}\nissue-file: issues/{id}.md\n')
         return head
+
+    def record(self, *args, data=None):
+        """frontier-record run on the scratch repo: (exit code, output)."""
+        p = subprocess.run([RECORD, '--repo', self.repo, *args], input=data, capture_output=True, text=True,
+                           env=self.env)
+        return p.returncode, p.stdout
 
     def has(self, ref):
         return subprocess.run(['git', '-C', self.repo, 'rev-parse', '-q', '--verify', ref],
                               capture_output=True).returncode == 0
 
     def review(self, head, id, text='approve {id}: ok'):
-        self.g('notes', '--ref=review', 'add', '-f', '-m', text.format(id=id), head)
+        self.record('write', 'review', id, head, data=text.format(id=id) + '\n')
 
     def straw(self, head, id, word='clear'):
-        self.g('notes', '--ref=straw', 'add', '-f', '-m', f'{word} {id}: ok', head)
+        self.record('write', 'straw', id, head, data=f'{word} {id}: ok\n')
+
+    def ratified(self, id):
+        return self.record('show', 'ratified', id)[0] == 0
 
     def queue(self, *args):
         return subprocess.run(['bash', BIN, '--queue', *args], capture_output=True, text=True,
@@ -184,6 +203,31 @@ class MergeLane(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
 
+    def test_a_held_branch_waits_and_the_pass_commits_the_records_in_hq(self):
+        h = self.commit_on('0001', 'a')
+        self.review(h, '0001')
+        self.straw(h, '0001')
+        self.record('write', 'hold', '0001', data='held 0001: settled in x\n')
+        r = self.queue()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn('0001: held 0001: settled in x; skipped', r.stdout)
+        self.assertFalse(self.closed('0001'))
+        tracked = subprocess.run(['git', '-C', self.hq, 'ls-files'], capture_output=True, text=True).stdout
+        self.assertIn('runs/t/nodes/0001/hold', tracked)
+        self.assertIn(f'runs/t/nodes/0001/review/{h}', tracked)
+
+    def test_a_branch_that_fails_gets_a_queue_record(self):
+        h = self.commit_on('0001', 'a')
+        self.review(h, '0001')
+        self.straw(h, '0001')
+        with open(self.cfg, 'a') as fh:
+            fh.write('FULL_TESTS=false\n')
+        r = self.queue()
+        self.assertEqual(r.returncode, 21, r.stdout)   # the suite fails on main too
+        rc, rec = self.record('show', 'queue', '0001')
+        self.assertEqual(rc, 0)
+        self.assertTrue(rec.startswith('failed 0001\nhead: ' + h), rec)
+
     # --ratify
 
     def ratify(self, id, commit, head):
@@ -200,7 +244,7 @@ class MergeLane(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(self.queue().returncode, 0)
         self.assertTrue(self.closed('0001'))
-        self.assertFalse(self.has('refs/frontier/ratified/0001'))
+        self.assertFalse(self.ratified('0001'))
 
     def test_a_ratification_holds_only_for_its_head(self):
         h = self.commit_on('0001', 'a')
@@ -221,7 +265,7 @@ class MergeLane(unittest.TestCase):
             r = self.ratify('0001', 'main', h)
             self.assertEqual(r.returncode, 2, r.stdout)
             self.assertIn('no clear straw-man note', r.stdout)
-        self.assertFalse(self.has('refs/frontier/ratified/0001'))
+        self.assertFalse(self.ratified('0001'))
 
 
     def test_ratify_refuses_a_branch_moved_past_the_head_the_pm_read(self):
@@ -234,7 +278,7 @@ class MergeLane(unittest.TestCase):
         r = self.ratify('0001', 'main', h)
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn('not ratified', r.stdout)
-        self.assertFalse(self.has('refs/frontier/ratified/0001'))
+        self.assertFalse(self.ratified('0001'))
 
 
 if __name__ == '__main__':

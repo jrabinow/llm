@@ -1,4 +1,4 @@
-"""Tests for clear-frontier's bin/clear-detached: it removes only what its archive ref restores.
+"""Tests for clear-frontier's bin/clear-detached: it removes only what its archive tag restores.
 
   python3 -m unittest tests/test_clear_detached.py
 
@@ -48,7 +48,11 @@ class ClearDetached(unittest.TestCase):
         out = self.clear()
         self.assertIn(f'removed {self.wt}', out)
         self.assertFalse(os.path.exists(self.wt))
-        self.assertEqual(self.g('rev-parse', 'refs/archive/wt/wt1'), self.head)
+        self.assertEqual(self.g('rev-parse', 'refs/tags/archive/wt/wt1'), self.head)
+        clone = os.path.join(self.root, 'clone')   # the tag comes with a clone
+        subprocess.run(['git', 'clone', '-q', self.repo, clone], check=True)
+        self.assertEqual(subprocess.run(['git', '-C', clone, 'rev-parse', 'archive/wt/wt1'], capture_output=True,
+                                        text=True).stdout.strip(), self.head)
 
     def test_a_tree_with_an_ignored_file_is_kept(self):
         db = os.path.join(self.wt, 'data', 'db')

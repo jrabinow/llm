@@ -2,7 +2,8 @@
 
   python3 -m unittest tests/test_prep.py
 
-PREP_BIN overrides the script under test (default: ../skills/clear-frontier/bin/prep).
+PREP_BIN overrides the script under test (default: ../skills/clear-frontier/bin/prep), and
+FRONTIER_RECORD the frontier-record it reads the run's records with (default: ../bin/frontier-record).
 """
 import json
 import os
@@ -12,6 +13,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get('PREP_BIN') or os.path.join(HERE, '..', 'skills', 'clear-frontier', 'bin', 'prep')
+RECORD = os.environ.get('FRONTIER_RECORD') or os.path.join(HERE, '..', 'bin', 'frontier-record')
 
 
 class Prep(unittest.TestCase):
@@ -28,8 +30,13 @@ class Prep(unittest.TestCase):
         self.g('commit', '-qm', 'start')
         self.g('branch', 'frontier/0001')
         self.head = self.g('rev-parse', 'frontier/0001')
-        blob = self.g('hash-object', '-w', '--stdin', data=f'implemented {self.head}\nissue-file: issues/0001.md\n')
-        self.g('update-ref', 'refs/frontier/stage/0001', blob)
+        # The run's records live in a scratch hq, which registers the repo as run t.
+        hq = os.path.join(self.tmp.name, 'hq')
+        os.makedirs(hq)
+        with open(os.path.join(hq, 'runs.tsv'), 'w') as fh:
+            fh.write(f't\t{self.repo}\n')
+        self.env = dict(os.environ, FRONTIER_HQ=hq, FRONTIER_RECORD=RECORD)
+        self.record('stage', data=f'implemented {self.head}\nissue-file: issues/0001.md\n')
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -38,11 +45,15 @@ class Prep(unittest.TestCase):
         return subprocess.run(['git', '-C', self.repo, *args], input=data, capture_output=True,
                               text=True, check=True).stdout.strip()
 
+    def record(self, kind, *head, data):
+        subprocess.run([RECORD, '--repo', self.repo, 'write', kind, '0001', *head], input=data, text=True,
+                       env=self.env, check=True)
+
     def stage(self, review, straw):
-        self.g('notes', '--ref=review', 'add', '-f', '-m', review, self.head)
-        self.g('notes', '--ref=straw', 'add', '-f', '-m', straw, self.head)
+        self.record('review', self.head, data=review + '\n')
+        self.record('straw', self.head, data=straw + '\n')
         r = subprocess.run([BIN, '--repo', self.repo, '--file', '0001.md', '--id', '0001',
-                            '--claim', '/usr/bin/true'], capture_output=True, text=True, timeout=60)
+                            '--claim', '/usr/bin/true'], capture_output=True, text=True, timeout=60, env=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])['stage']
 
