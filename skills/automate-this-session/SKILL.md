@@ -17,6 +17,8 @@ A **user turn** is a message the user typed. The transcript's `user` role also c
 
 Mark a user turn a **decision** when it starts new work. Mark it one too when it answers a question the rules make the user's, such as approving a plan or authorizing a production command. The answer is an **intervention** instead when the rules left the question to the agent, or when the user had to ask what it meant. A turn that is partly a decision and partly an intervention is an intervention. Any other user turn after the opening request is an intervention when the session needed it to go on, and an **aside** otherwise. Every tool call the user refused is an intervention too, and so is every classifier refusal the user had to get past.
 
+Quote the user's own words. Copy no customer data, credential or token from the transcript into anything you write (`~/.local/share/llm/rules/security/data-governance.md`).
+
 Done when every user turn and every refusal that counts is listed, marked intervention, decision or aside, with what the agent did just before it.
 
 ## 2. Deconstruct each intervention

@@ -10,7 +10,14 @@ description: >
 
 **Design for change, not for the future.** Requirements will evolve as you learn more about the component's users. Design with the expectation that you're building the first version, not the last — keep components small, interfaces clean, and tests thorough so refactoring is cheap when understanding improves. Design for the needs users have shown, and leave a need you only expect later until it arrives.
 
-## Interfaces
+## Interface first
+
+Design the interface before the implementation. An interface is a contract — it should be:
+- **Minimal**: expose only what callers need
+- **Consistent**: follow conventions of the surrounding codebase (naming, signatures, output format)
+- **Least Surprise**: behave in ways a user familiar with similar components would expect; avoid gratuitous novelty
+
+If you can't describe the interface in one sentence, the scope is too broad.
 
 **Design for externalizability.** Even if an interface will only ever be used internally, design it as if external developers will use it. This is a forcing function for quality: it prevents hidden assumptions, demands documentation, and stops internal shortcuts from calcifying into coupling. An interface good enough to be public is good enough to be internal — but not the other way around.
 
@@ -67,7 +74,9 @@ Errors are part of the interface. A component that fails silently or with a cryp
 
 ## Testability
 
-A component you can't test independently is a component you can't safely change. Write the component's tests while you build it.
+A component you can't test independently is a component you can't safely change.
+
+**Test first when possible.** Writing tests before implementation forces a clear definition of correct behavior — it transforms "does this work?" from a vague question into a verifiable one. Tests are the specification; the implementation is what satisfies it. When test-first isn't possible, write tests immediately after — never defer.
 
 **Test behavior, not coverage.** Code coverage tells you tests ran code; it doesn't tell you they verify it. Think adversarially: what small, plausible changes could be made — a boundary flip, a constant substituted, a condition removed — and would your tests catch them? Those gaps are what matter.
 

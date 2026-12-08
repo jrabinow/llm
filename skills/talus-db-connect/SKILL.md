@@ -29,6 +29,8 @@ Prod runs in this account too, which makes the whole account production under
 - **Read-only by default.** These are live payment databases. A write, DDL or migration
   needs a grant requested as [[production-authorization]] sets out, or the user naming that
   exact change.
+- **Never print or persist secret values.** Fetch into a subshell/variable; don't `echo`,
+  log, or commit them.
 
 ## Nothing here is universal — verify per service
 

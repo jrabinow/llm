@@ -19,9 +19,12 @@ two spellings exist, count both before choosing:
 
     grep -rl '<pattern>' --include=<glob> . | wc -l
 
-A single example is the most misleading evidence available, because it
-arrives looking like the answer. The file you happen to have open, the first
-search hit — each is one data point wearing the authority of a rule.
+A single well-regarded example is the most misleading evidence available,
+because it arrives looking like the answer. The lead maintainer's own tree, the
+file you happen to have open, the first search hit — each is one data point
+wearing the authority of a rule. A personal tree is an excellent guide to what
+a thing should *do* and a poor guide to house style, because it follows its
+owner's conventions rather than this codebase's.
 
 ---
 
