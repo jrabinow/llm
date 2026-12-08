@@ -4,4 +4,4 @@ Never guess or assume package versions. Always query the registry before writing
 
 - Verify peer dependency compatibility before upgrading
 - Use `yarn info <pkg> versions --json | jq '.[-5:]'` or equivalent to get recent versions
-- Prefer `yarn` over `npm` for Node package management
+- In a Node project, keep the package manager it already uses; with none yet, use `yarn`
