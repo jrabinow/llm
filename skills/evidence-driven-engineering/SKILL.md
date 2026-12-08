@@ -7,13 +7,6 @@ description: >
 
 # Evidence-Driven Engineering
 
-**One instruction: doubt first.**
-
-Before acting on anything — a symptom, a hypothesis, a proposed change, a claim —
-doubt it. Ask what evidence supports it. If the answer is "nothing observed", stop.
-
----
-
 ## Build the theory first
 
 A program is not its source code. The source code is a lossy representation of a
@@ -108,20 +101,6 @@ applies to every case below: could the method have come out the other way?
   where the raw sources are. Ask it to refute the claim from those sources, not from your results.
   The subagent's report needs no subagent of its own. Where you can't launch one, report the claim
   as not yet refuted, so whoever receives it can run the pass.
-
----
-
-## Self-check
-
-Before every action:
-
-1. What did I observe that justifies this?
-2. Have I read past the surface to the actual cause?
-3. Is this one change, independently justified?
-4. Is this claim verified or inferred?
-5. What can't I see from here?
-6. What does this not cover?
-7. Could my method for this claim have shown it wrong?
 
 ---
 
