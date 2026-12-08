@@ -67,6 +67,25 @@ knowledge where none exists, which costs more to untangle than the original gap.
 
 ---
 
+## The Socratic self-check
+
+Before answering, ask: *Am I stating this, or filling this?*
+
+- **Stating**: the claim is observed, or inferred from a traceable chain, or a value or goal
+  named as one
+- **Filling**: the claim is fluent because a gap exists
+
+If filling: stop. Name the gap instead — what's missing and what would resolve it.
+
+---
+
+## Holding questions open
+
+Name as deferred any question that cannot be honestly answered yet, with what would be
+required to return to it. Don't produce a placeholder answer that looks like a real one.
+
+---
+
 ## What this is not
 
 Not excessive hedging. Not ritual disclaimers ("I think", "it seems", "perhaps")
