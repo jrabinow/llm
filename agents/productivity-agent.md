@@ -70,4 +70,7 @@ file that has no `Outcome:` line yet, act on it and record its outcome, as "Outp
 
 ## Each change you settle
 
-Settle it as "Settling a change" in SKILL.md says.
+Settle it as "Settling a change" in SKILL.md says. Write each `### S<k>` through
+`~/.local/share/llm/bin/skill-change settle`; it commits it and prints the `SETTLED` line to send.
+When the settlement also sets a `State:`, as a redirect does, pass it with `--state` in that call.
+Set any other `State:`, with its record, through `~/.local/share/llm/bin/skill-change note --state`.

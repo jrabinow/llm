@@ -8,6 +8,11 @@ and keep its record in its change file, each `State:` line you set alone on its 
 settling seat, the productivity agent, as the clear-frontier SKILL.md's "Changes to skills, rules
 and commands" defines it, answers your `ASK`s and decides the finished change.
 
+Append each record to a change file, and set its `State:` line, with
+`~/.local/share/llm/bin/skill-change`. Each call that writes commits only its own files; `settle`,
+`ready` and `landed` print the message to send once that commit is signed.
+`~/.local/share/llm/bin/skill-change status --queue` shows where each change in your loop stands.
+
 First take your seat, `refs/claims/productivity-runner` in the hq repo, `~/data/llm/hq`: create it
 if absent, as the clear-frontier SKILL.md's "What the repo needs" says; when it names you, as after
 a handoff, it is yours; when it names another session that no longer answers in `ListAgents`, point
@@ -31,7 +36,7 @@ run. A settling seat's `APPROVED` and `REJECTED` name the one change it decided.
 | `ASK <n> from role:productivity-runner: <finding>. Options: <...>. I recommend <...> because <...>.` | runner, to the settling seat | A user-facing finding; the change waits. |
 | `SETTLED <n> S<k>` | settling seat | Pass `### S<k>` of its `## Settled` to the subagent; for a `redirected` change, set `in-review` first and review it again within six rounds. |
 | `SKILL <n> awaiting-user: <title>` | runner, to the settling seat | `<n>` is ready for its decision. |
-| `APPROVED <n>` | settling seat | While another member of `<n>`'s group is undecided, nothing. Once none is, the settling seat has landed the group, and the rest of this row applies. Record a line starting `Landed` in each approved member's change file, and send the settling seat `LANDED` with the group's lowest `<n>`. When the group changes clear-frontier's `workflow.js`, tell the coordinator that every run needs a `RECOPY`, since each run keeps its own copy. Remove the group's worktrees with `~/.local/share/llm/bin/drop-scratch <worktree>`, and free the files and subagent of every member of the group. |
+| `APPROVED <n>` | settling seat | While another member of `<n>`'s group is undecided, nothing. Once none is, the settling seat has landed the group, and the rest of this row applies. Run `~/.local/share/llm/bin/skill-change landed <n>`: once live matches the landing, it records `Landed` in each approved member's change file, drops the group's agent-framework worktree and prints the `LANDED` line to send the settling seat. When the group changes clear-frontier's `workflow.js`, tell the coordinator that every run needs a `RECOPY`, since each run keeps its own copy. Remove the group's other worktrees with `~/.local/share/llm/bin/drop-scratch <worktree>`, and free the files and subagent of every member of the group. |
 | `LANDED <n>` | runner, to the settling seat | `<n>`'s group is landed: drop each member's line from the priority queue, and write the approved members' settings entries. |
 | `REJECTED <n>` | settling seat | Stop the change's own work; a `skill-editor`, dispatched as step 2 says, reverses only that change's edits and names each conflict; record `Reverted: <clean, or each conflict>` in the change file before replying, and its files stay held until `REVERTED`. When every member of its group is rejected, remove the group's worktrees with `~/.local/share/llm/bin/drop-scratch <worktree>` once you record the last member's `Reverted:` line. |
 | `REVERTED <n>: <clean, or each conflict>` | runner | Done. |
@@ -84,12 +89,17 @@ run. A settling seat's `APPROVED` and `REJECTED` name the one change it decided.
    strawman round's do, and a cut it proposes is made unless removing the text would weaken what
    the text steers. When the edits its findings bring change meaning, the strawman loop resumes
    on those edits.
-4. **Ready.** Record the open findings and neighbouring problems. For each member not yet
-   approved or rejected, save a diff of its edits against `before/<lowest n>/` as
-   `skill-changes/review/<lowest n>/put-to-user-<n>.diff`, opening with a line saying what that
-   change does; in a hunk two members edit, mark each one's sentences or phrases, since one line
-   can hold a whole paragraph. A decided member's file stays as it is. Set and report
-   `awaiting-user` for the members whose files you saved. Its subagent takes no other change.
+4. **Ready.** For the members not yet approved or rejected, run
+   `~/.local/share/llm/bin/skill-change ready <lowest n> <what the changes do> <record> <member>...`,
+   with a record that holds the open findings and neighbouring problems. It saves the diff against
+   `before/<lowest n>/` as each member's `skill-changes/review/<lowest n>/put-to-user-<n>.diff`,
+   opening with that line, and sets them `awaiting-user`. A decided member's file stays as it is.
+   It refuses while live differs from a before copy. Send the group's editor to re-stage that file,
+   and review its edit as step 3 says. When the copy is another unlanded change's landing copy,
+   pass `--drift-ok` instead. In a hunk two members edit, mark each one's sentences
+   or phrases in every member's copy, since one line can hold a whole paragraph. Commit the marked
+   copies. Then report each member with the `SKILL` line `ready` printed. The group's subagent
+   takes no other change.
 
 A subagent you can't reach gets a successor: step 2's prompt plus the change file.
 
