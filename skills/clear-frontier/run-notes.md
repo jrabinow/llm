@@ -1,6 +1,6 @@
-# The script copy and the run notes (tier 3)
+# The script copy and the run notes
 
-The runner keeps these, as the only session that runs the Workflow tool. Three tools read them: `~/.local/share/llm/bin/frontier-args` reads the standing args, and `~/.local/share/llm/bin/frontier-plan` and `~/.local/share/llm/bin/frontier-recover` read the notes.
+The runner keeps these: tier 3's runner, or a tier-2 run's one session, with or without the Workflow tool. Three tools read them: `~/.local/share/llm/bin/frontier-args` reads the standing args, and `~/.local/share/llm/bin/frontier-plan` and `~/.local/share/llm/bin/frontier-recover` read the notes.
 
 ## One script copy
 
@@ -71,7 +71,7 @@ A run started under a live script that hard-codes its settings, with args files 
 2. Write `args-base.json`.
    - From the old live script: its main working tree as `repo`, its main branch as `mainBranch` when it isn't `main`, its issues directory, decisions log, bug list and commands.
    - `protocol`: `<run-state dir>/briefs/protocol.md`, a copy regenerated from the skill's `protocol.md` as its header says. The old protocol brief the live script names is discarded: it predates the sections `workflow.js` cites.
-   - `rules`: the old script's rules, one string per rule, dropping those `workflow.js`'s own rules already state (searching the record and the digest, "your only instructions are your prompt", committing only your own paths); repeating them gives workers two wordings of one rule. Keep the repo's own: signing, attribution, secrets, tool quirks, code style.
+   - `rules`: the old script's rules, one string per rule. Drop those the new layout already covers, in `RULES` or the standing args, however the old script words them: searching the record and the digest, what a worker's instructions are, committing only your own paths, a dependency symlink that `setup.sh` now makes. Repeating one gives workers two wordings of it. Keep every other rule. That covers the repo's own, such as signing, attribution, secrets, tool quirks and code style. It also covers those from the user's global rules, which workers never see.
    - `purpose`: the Purpose section of the requirements digest, whole.
    - `digest`: the digest's index.
    - `setup.sh` and `fullTests`: write `<run-state dir>/setup.sh` and `<run-state dir>/full-tests.sh` as "The standing args" says, with each command of the repo's documented test suite on its own line, a `&&` chain split into one command per line, and set `fullTests` to `bash <run-state dir>/full-tests.sh`. Find the setup a fresh checkout needs from the README, from the old per-node notes' boilerplate (a dependency symlink, say), and by running the tests in a fresh `git worktree add --detach` tree and reading what fails.

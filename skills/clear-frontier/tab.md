@@ -18,7 +18,7 @@
 
 - Repo: <repo>, branch <main branch>. Start with <README, the map issue> and your issue file. The file opens with "Already settled": take that as given and start at the open part.
 - <For work that touches credentials: "Run <probe script> once, unmodified." Otherwise drop this line.>
-- Your area is the issue tab's row of "Roles" in the protocol below. In tiers 1 and 2, "the runner" and "the workflow" in this brief are the run's session, at `role:pm.<run>`. On `REVIEW` it takes over your claim and worktree, and reviews the branch as it reviews its own implementers'.
+- Your area is the issue tab's row of "Roles" in the protocol below. In tiers 1 and 2, "the runner" and "the workflow" in this brief are the run's session, at `role:pm.<run>`.
 - The user switches into this tab when they have time. Ask one question at a time, and ask them only what "Environment" above says they are needed for. Decide small questions yourself, as "Small or substantial" in the protocol says. Send each substantial one to the PM as an `ASK`. Each answer the user gives goes into your issue file, and to the PM as `DECIDED`, with the user as its maker.
 - You share main's working tree with other agents; follow "Shared resources" in the protocol.
 - <the repo's rules: the same list as the workflow's rules argument>
