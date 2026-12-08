@@ -31,8 +31,9 @@ the work grows while every round passes.
 
 ## Remove first
 
-Answer each finding first by asking what can be removed so the finding no longer applies. Ask what
-to add only when removing can't answer it.
+Answer each finding first by asking what can be removed so the finding no longer applies. Prefer
+removing to adding. Add when no removal answers the finding, or every one cuts a requirement
+or leaves the work more complex than adding.
 
 Each added mechanism, such as a queue, a timeout, a fallback or a cleanup pass, is new code with
 edges of its own, and the next review finds bugs in those edges. Removal leaves less to be wrong,
